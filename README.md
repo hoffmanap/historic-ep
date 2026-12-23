@@ -1,5 +1,9 @@
 # El Paso Sanborn Atlas, 1948
 
+- **[Open the atlas](https://hoffmanap.github.io/historic-ep/)**: sheets, address points, search and the sheet opacity slider
+- **[Georeferencer](https://hoffmanap.github.io/historic-ep/tools.html#georeference)**: place a new sheet with control points
+- **[Anchor tool](https://hoffmanap.github.io/historic-ep/tools.html#anchor)**: add address points by clicking the map
+
 Georeferenced 1948 Sanborn fire-insurance sheets of El Paso with address points and building uses.
 
 | Page | What it does |

@@ -174,5 +174,6 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     if (a && !anc) initAnchor(); else (a ? [anc] : [img, ref]).forEach(m => m.invalidateSize());
   }
   $('tabGeo').onclick = () => tab(false); $('tabAnc').onclick = () => tab(true);
+  if (location.hash === '#anchor') tab(true);
   window.tools = { fitTransform, apply, load, img, ref };
 })();
