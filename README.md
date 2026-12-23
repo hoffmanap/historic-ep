@@ -1,0 +1,35 @@
+# El Paso Sanborn Atlas, 1948
+
+Georeferenced 1948 Sanborn fire-insurance sheets of El Paso with address points and building uses.
+
+| Page | What it does |
+|---|---|
+| `index.html` | The atlas: sheets, 557 address points, use filters, address search |
+| `tools.html` | Georeference a new sheet with control points, and add address points by clicking the map |
+
+## Publish (GitHub Pages)
+Settings, Pages, Deploy from a branch, `main`, `/ (root)`.
+
+## Preview on your computer
+In this folder run `python -m http.server`, then open http://localhost:8000.
+Opening `index.html` by double-clicking will not load the data.
+
+## Data
+- `sheets/`, `thumbs/`: web copies of the sheets. Originals are not in this repo.
+- `data/manifest.json`: three map corners (lat, lon) per sheet.
+- `data/addresses.geojson`: address points (`address`, `use`), exported from the ArcGIS shapefile.
+- `data/pending.json`, `pending/`: sheets still waiting to be georeferenced.
+
+Dot colors group the `use` text; the original wording is kept in each popup.
+Mixed uses are grouped by the ground-floor use.
+
+## Adding a sheet
+1. Open `tools.html`, pick or open the image, and set control points.
+2. Save **Web image** into `sheets/` and replace `data/manifest.json` with the downloaded one.
+   A sheet added this way has no thumbnail, so the full image is used at every zoom.
+3. The **World file** download loads the same placement into ArcGIS (Web Mercator, EPSG:3857).
+   It applies to the image you loaded, at its pixel size.
+
+## Rebuilding from ArcGIS
+From the `Sanborn` folder: `python <this repo>/scripts/build_web.py <this repo>` (needs Pillow).
+This rewrites `data/addresses.geojson`, so first copy any points added in `tools.html` back into the shapefile.

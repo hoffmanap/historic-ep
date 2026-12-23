@@ -1,0 +1,178 @@
+const $ = id => document.getElementById(id);
+const R = 6378137;
+const toM = ll => [R * ll.lng * Math.PI / 180, R * Math.log(Math.tan(Math.PI / 4 + ll.lat * Math.PI / 360))];
+const toLL = (x, y) => L.latLng((2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * 180 / Math.PI, x / R * 180 / Math.PI);
+const store = {
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+// Least squares on three unknowns
+function solve3(rows, vals) {
+  const A = [[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+  rows.forEach((r, i) => { for (let a = 0; a < 3; a++) { for (let b = 0; b < 3; b++) A[a][b] += r[a] * r[b]; A[a][3] += r[a] * vals[i]; } });
+  for (let c = 0; c < 3; c++) {
+    let p = c; for (let r = c + 1; r < 3; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    if (Math.abs(A[c][c]) < 1e-9) return null;
+    for (let r = 0; r < 3; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k < 4; k++) A[r][k] -= f * A[c][k]; }
+  }
+  return [0, 1, 2].map(i => A[i][3] / A[i][i]);
+}
+// pairs: {u,v} image pixels (v down), {x,y} Web Mercator metres. Returns x = A u + B v + C, y = D u + E v + F
+function fitTransform(pairs) {
+  if (pairs.length < 2) return null;
+  const x0 = pairs[0].x, y0 = pairs[0].y;
+  const P = pairs.map(p => ({ u: p.u, v: p.v, x: p.x - x0, y: p.y - y0 }));
+  if (P.length === 2) { // similarity: move, rotate, one scale
+    const [p, q] = P, du = q.u - p.u, dv = -(q.v - p.v), d2 = du * du + dv * dv;
+    if (!d2) return null;
+    const a = (du * q.x + dv * q.y) / d2, b = (du * q.y - dv * q.x) / d2;
+    return { A: a, B: b, C: x0 - a * p.u - b * p.v, D: b, E: -a, F: y0 - b * p.u + a * p.v };
+  }
+  const rows = P.map(p => [p.u / 1000, p.v / 1000, 1]);
+  const X = solve3(rows, P.map(p => p.x)), Y = solve3(rows, P.map(p => p.y));
+  return X && Y ? { A: X[0] / 1000, B: X[1] / 1000, C: X[2] + x0, D: Y[0] / 1000, E: Y[1] / 1000, F: Y[2] + y0 } : null;
+}
+const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
+
+(async () => {
+  const get = (u, d) => fetch(u).then(r => r.ok ? r.json() : d).catch(() => d);
+  const manifest = await get('data/manifest.json', []);
+  const geo = await get('data/addresses.geojson', { type: 'FeatureCollection', features: [] });
+  const waiting = await get('data/pending.json', []);
+  const pin = n => L.divIcon({ className: 'pin', html: String(n), iconSize: [20, 20] });
+  const center = [31.763, -106.49];
+
+  // ---- georeference ----
+  const img = L.map('img', { crs: L.CRS.Simple, minZoom: -5, maxZoom: 3, zoomSnap: .25, attributionControl: false });
+  img.setView([0, 0], 0);
+  const ref = L.map('ref', { maxZoom: 21, zoomSnap: .5 }).setView(center, 16);
+  const bases = baseLayers(); bases.Streets.addTo(ref);
+  const placed = sheetLayer(ref, manifest, () => .6);
+  L.control.layers(bases, { 'Placed sheets': placed.group }).addTo(ref);
+  placed.refresh();
+  const marks = [L.layerGroup().addTo(img), L.layerGroup().addTo(ref)];
+  let sheet = null, pairs = [], half = null, preview = null, imgLayer = null, t = null;
+
+  waiting.forEach((w, i) => $('pending').add(new Option('Sheet ' + w.sheet, i)));
+  function load(url, name, fullWidth) {
+    const el = new Image();
+    el.onload = () => {
+      // fullWidth = width of the original scan, so the world file matches it
+      sheet = { el, url, w: el.naturalWidth, h: el.naturalHeight, scale: (fullWidth || el.naturalWidth) / el.naturalWidth };
+      $('name').value = name;
+      if (imgLayer) img.removeLayer(imgLayer);
+      const b = [[-sheet.h, 0], [0, sheet.w]];
+      imgLayer = L.imageOverlay(url, b).addTo(img);
+      img.invalidateSize(); img.fitBounds(b, { animate: false });
+      pairs = store.get('eps-pairs-' + name, []); half = null; update();
+    };
+    el.src = url;
+  }
+  $('pending').onchange = e => { const w = waiting[e.target.value]; if (w) load(w.file, w.sheet, w.px); };
+  $('file').onchange = e => { const f = e.target.files[0]; if (f) load(URL.createObjectURL(f), f.name.replace(/\.\w+$/, '')); };
+
+  img.on('click', e => {
+    if (!sheet) return;
+    const u = e.latlng.lng, v = -e.latlng.lat;
+    if (u < 0 || v < 0 || u > sheet.w || v > sheet.h) return;
+    half = { u, v }; update();
+  });
+  ref.on('click', e => {
+    if (!half) return;
+    const [x, y] = toM(e.latlng);
+    pairs.push({ ...half, x, y }); half = null; update();
+  });
+
+  function update() {
+    marks.forEach(m => m.clearLayers());
+    pairs.forEach((p, i) => {
+      L.marker([-p.v, p.u], { icon: pin(i + 1) }).addTo(marks[0]);
+      L.marker(toLL(p.x, p.y), { icon: pin(i + 1) }).addTo(marks[1]);
+    });
+    if (half) L.marker([-half.v, half.u], { icon: pin(pairs.length + 1) }).addTo(marks[0]);
+    store.set('eps-pairs-' + $('name').value, pairs);
+    t = fitTransform(pairs);
+    if (preview) { ref.removeLayer(preview); preview = null; }
+    const err = t ? pairs.map(p => { const [x, y] = apply(t, p.u, p.v); return Math.hypot(x - p.x, y - p.y) * Math.cos(toLL(p.x, p.y).lat * Math.PI / 180); }) : [];
+    $('pairs').innerHTML = pairs.map((p, i) => '<div class="hit"><span class="x" data-i="' + i + '">×</span>Point ' + (i + 1) +
+      (t && pairs.length > 3 ? ' <small>off by ' + err[i].toFixed(1) + ' m</small>' : '') + '</div>').join('');
+    $('fit').textContent = half ? 'Now click the matching spot on the map.' :
+      !t ? (sheet ? 'Click a spot on the sheet.' : '') :
+      pairs.length < 4 ? 'Placed. Add a fourth point to check the fit.' :
+      'Typical error: ' + Math.sqrt(err.reduce((a, e) => a + e * e, 0) / err.length).toFixed(1) + ' m';
+    if (t) {
+      const c = (u, v) => toLL(...apply(t, u, v));
+      preview = L.imageOverlay.rotated(sheet.url, c(0, 0), c(sheet.w, 0), c(0, sheet.h), { opacity: .65 }).addTo(ref);
+    }
+    ['dlWorld', 'dlImg', 'dlMan'].forEach(id => $(id).disabled = !t);
+  }
+  $('pairs').onclick = e => { if (e.target.dataset.i != null) { pairs.splice(+e.target.dataset.i, 1); update(); } };
+  $('clearPairs').onclick = () => { pairs = []; half = null; update(); };
+
+  const sheetName = () => ($('name').value.trim() || 'sheet').replace(/[^\w-]/g, '_');
+  $('dlWorld').onclick = () => {
+    const k = sheet.scale, a = t.A / k, b = t.B / k, d = t.D / k, e = t.E / k;
+    const [c, f] = [t.C + (a + b) / 2, t.F + (d + e) / 2]; // centre of the top-left pixel
+    download(sheetName() + '.pgwx', [a, d, b, e, c, f].join('\n') + '\n', 'text/plain');
+  };
+  $('dlImg').onclick = () => {
+    const k = Math.min(1, 1800 / Math.max(sheet.w, sheet.h)), cv = document.createElement('canvas');
+    cv.width = Math.round(sheet.w * k); cv.height = Math.round(sheet.h * k);
+    cv.getContext('2d').drawImage(sheet.el, 0, 0, cv.width, cv.height);
+    cv.toBlob(b => download(sheetName() + (b.type === 'image/webp' ? '.webp' : '.png'), b), 'image/webp', .8);
+  };
+  $('dlMan').onclick = () => {
+    const n = sheetName(), c = (u, v) => { const l = toLL(...apply(t, u, v)); return [+l.lat.toFixed(7), +l.lng.toFixed(7)]; };
+    const entry = { sheet: n, file: 'sheets/' + n + '.webp', topleft: c(0, 0), topright: c(sheet.w, 0), bottomleft: c(0, sheet.h) };
+    const i = manifest.findIndex(s => s.sheet === n);
+    i < 0 ? manifest.push(entry) : manifest[i] = entry;
+    download('manifest.json', JSON.stringify(manifest));
+  };
+
+  // ---- anchor addresses ----
+  let anc = null, added = store.get('eps-added', []), mine;
+  function initAnchor() {
+    anc = L.map('anc', { maxZoom: 21, zoomSnap: .5 }).setView(center, 18);
+    const b = baseLayers(); b.Streets.addTo(anc);
+    const sh = sheetLayer(anc, manifest, () => 1); sh.refresh();
+    L.control.layers(b, { 'Sanborn sheets': sh.group }).addTo(anc);
+    const r = L.canvas();
+    geo.features.forEach(f => L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { renderer: r, radius: 5, color: '#fff', weight: 1, fillColor: '#666', fillOpacity: .9 })
+      .bindTooltip(esc(f.properties.address) + ' · ' + esc(f.properties.use)).addTo(anc));
+    mine = L.layerGroup().addTo(anc);
+    anc.on('click', e => {
+      const address = $('addr').value.trim();
+      if (!address) { $('addr').focus(); return; }
+      added.push({ address, use: $('use').value.trim(), lat: +e.latlng.lat.toFixed(7), lng: +e.latlng.lng.toFixed(7) });
+      $('addr').value = address.replace(/^\d+/, n => +n + 2);
+      drawAdded();
+    });
+    drawAdded();
+  }
+  function drawAdded() {
+    store.set('eps-added', added);
+    mine.clearLayers();
+    added.forEach((p, i) => L.marker([p.lat, p.lng], { icon: pin(i + 1), draggable: true })
+      .bindTooltip(esc(p.address) + ' · ' + esc(p.use))
+      .on('dragend', e => { const l = e.target.getLatLng(); p.lat = +l.lat.toFixed(7); p.lng = +l.lng.toFixed(7); drawAdded(); }).addTo(mine));
+    $('n').textContent = added.length;
+    $('added').innerHTML = added.map((p, i) => '<div class="hit"><span class="x" data-i="' + i + '">×</span>' + (i + 1) + '. ' + esc(p.address) + '<br><small>' + esc(p.use) + '</small></div>').join('');
+  }
+  $('uses').innerHTML = [...new Set(geo.features.map(f => f.properties.use))].filter(Boolean).sort().map(u => '<option value="' + esc(u) + '">').join('');
+  $('added').onclick = e => { if (e.target.dataset.i != null) { added.splice(+e.target.dataset.i, 1); drawAdded(); } };
+  $('clearAdded').onclick = () => { if (confirm('Remove all points added in this browser?')) { added = []; drawAdded(); } };
+  $('dlGeo').onclick = () => download('addresses.geojson', JSON.stringify({ type: 'FeatureCollection', features: geo.features.concat(added.map(p =>
+    ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use } }))) }));
+  const cell = s => { s = String(s); if (/^[=+\-@]/.test(s) && isNaN(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  $('dlCsv').onclick = () => download('new_addresses.csv', 'address,use,lat,lng\n' + added.map(p => [p.address, p.use, p.lat, p.lng].map(cell).join(',')).join('\n'), 'text/csv');
+
+  function tab(a) {
+    $('tabAnc').classList.toggle('on', a); $('tabGeo').classList.toggle('on', !a);
+    $('sideAnc').hidden = $('anc').hidden = !a; $('sideGeo').hidden = $('geo').hidden = a;
+    if (a && !anc) initAnchor(); else (a ? [anc] : [img, ref]).forEach(m => m.invalidateSize());
+  }
+  $('tabGeo').onclick = () => tab(false); $('tabAnc').onclick = () => tab(true);
+  window.tools = { fitTransform, apply, load, img, ref };
+})();

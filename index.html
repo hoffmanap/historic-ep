@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css"><title>El Paso Sanborn Atlas, 1948</title></head><body>
+<div id="app">
+<header><h1>El Paso Sanborn Atlas</h1><span id="sub">Downtown and nearby blocks, 1948 map set</span><a href="tools.html">Georeference &amp; anchor tools</a></header>
+<main>
+<aside>
+  <h2>Find an address</h2>
+  <input id="q" type="search" placeholder="e.g. Franklin or 218 W">
+  <div id="hits"></div>
+  <h2>Building use (in view)</h2>
+  <div id="legend"></div>
+  <p class="note" id="total"></p>
+  <h2>Sanborn sheet opacity</h2>
+  <input id="op" type="range" min="0" max="100" value="100">
+  <p class="note">Only some buildings have address points so far. A sheet without dots has not been anchored yet; it does not mean the buildings were empty.</p>
+</aside>
+<div id="map" class="map"></div>
+</main></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet-imageoverlay-rotated@0.2.1/Leaflet.ImageOverlay.Rotated.min.js"></script>
+<script src="common.js"></script>
+<script>
+(async () => {
+  const [manifest, geo] = await Promise.all(['data/manifest.json', 'data/addresses.geojson'].map(u => fetch(u).then(r => r.json())));
+  const map = L.map('map', { zoomSnap: .5, maxZoom: 21 });
+  const bases = baseLayers(); bases.Streets.addTo(map);
+  const op = document.getElementById('op');
+  const sheets = sheetLayer(map, manifest, () => op.value / 100);
+  const off = new Set(), renderer = L.canvas({ padding: .5 });
+  const points = geo.features.map(f => {
+    const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), g = useGroup(p.use);
+    const m = L.circleMarker(ll, { renderer, radius: 5, color: '#fff', weight: 1, fillColor: USE_GROUPS[g][1], fillOpacity: .95 })
+      .bindPopup('<b>' + esc(p.address || 'No address recorded') + '</b><br>' + esc(p.use || 'Use not recorded'));
+    return { ...p, ll, g, m };
+  });
+  const dots = L.layerGroup().addTo(map);
+  L.control.layers(bases, { 'Sanborn sheets': sheets.group, 'Address points': dots }).addTo(map);
+  function draw() { dots.clearLayers(); points.forEach(p => off.has(p.g) || dots.addLayer(p.m)); }
+  const legend = document.getElementById('legend');
+  legend.innerHTML = USE_GROUPS.map((g, i) => '<label class="use"><input type="checkbox" checked data-i="' + i + '"><i style="background:' + g[1] + '"></i>' + esc(g[0]) + '<b></b></label>').join('');
+  legend.onchange = e => { const i = +e.target.dataset.i; e.target.checked ? off.delete(i) : off.add(i); draw(); };
+  function count() {
+    const v = map.getBounds(), n = USE_GROUPS.map(() => 0);
+    points.forEach(p => v.contains(p.ll) && n[p.g]++);
+    legend.querySelectorAll('b').forEach((b, i) => b.textContent = n[i]);
+    document.getElementById('total').textContent = n.reduce((a, b) => a + b, 0) + ' of ' + points.length + ' address points in view.';
+  }
+  map.on('moveend', count);
+  op.oninput = () => sheets.setOpacity(op.value / 100);
+  const q = document.getElementById('q'), hits = document.getElementById('hits');
+  q.oninput = () => {
+    const t = q.value.trim().toLowerCase(); hits.innerHTML = '';
+    if (t.length < 2) return;
+    points.filter(p => p.address.toLowerCase().includes(t)).slice(0, 12).forEach(p => {
+      const d = document.createElement('div'); d.className = 'hit';
+      d.innerHTML = esc(p.address) + '<br><small>' + esc(p.use) + '</small>';
+      d.onclick = () => { off.delete(p.g); legend.querySelector('[data-i="' + p.g + '"]').checked = true; draw(); map.setView(p.ll, 19); p.m.openPopup(); };
+      hits.appendChild(d);
+    });
+    if (!hits.children.length) hits.innerHTML = '<p class="note">No anchored address matches.</p>';
+  };
+  draw();
+  map.fitBounds(L.latLngBounds(points.map(p => p.ll)).pad(.05));
+  sheets.refresh(); count();
+  window.atlas = { map, points, sheets };
+})();
+</script></body></html>

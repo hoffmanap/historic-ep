@@ -1,0 +1,45 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css"><title>El Paso Sanborn Tools</title>
+<style>#geo{flex:1;display:flex;min-width:0}#img{flex:1;background:#333;border-right:3px solid var(--accent)}.pin{background:var(--accent);color:#fff;border:1.5px solid #fff;border-radius:50%;text-align:center;font:700 11px/18px system-ui}[hidden]{display:none!important}</style></head><body>
+<div id="app">
+<header><h1>Sanborn Tools</h1>
+  <div><button id="tabGeo" class="on">1. Georeference a sheet</button><button id="tabAnc">2. Anchor addresses</button></div>
+  <a href="index.html">Back to the atlas</a></header>
+<main>
+<aside id="sideGeo">
+  <h2>Sheet to place</h2>
+  <select id="pending"><option value="">Choose a waiting sheet…</option></select>
+  <p class="note">or open an image from your computer</p>
+  <input id="file" type="file" accept="image/png,image/jpeg,image/webp">
+  <input id="name" type="text" placeholder="Sheet name, e.g. 66a">
+  <h2>Control points</h2>
+  <p class="note">Click a spot on the sheet (left), then the same spot on the map (right). Use street corners or block corners, spread far apart. Two points give a first placement; four or more show how good the fit is.</p>
+  <div id="pairs"></div>
+  <button id="clearPairs">Clear points</button>
+  <p id="fit" class="note"></p>
+  <h2>Export</h2>
+  <button id="dlWorld" disabled>World file (ArcGIS)</button>
+  <button id="dlImg" disabled>Web image</button>
+  <button id="dlMan" disabled>Updated manifest.json</button>
+  <p class="note">To publish: save the web image in <code>sheets/</code> and replace <code>data/manifest.json</code>.</p>
+</aside>
+<aside id="sideAnc" hidden>
+  <h2>New point</h2>
+  <input id="addr" type="text" placeholder="Address, e.g. 214 W Franklin Ave">
+  <input id="use" type="text" list="uses" placeholder="Use, e.g. Tenements"><datalist id="uses"></datalist>
+  <p class="note">Fill these in, then click the building on the map. The house number steps up by 2 after each click, so you can walk one side of a street. Drag a new dot to move it. Grey dots are already in the atlas.</p>
+  <h2>Added this session (<span id="n">0</span>)</h2>
+  <div id="added"></div>
+  <button id="dlGeo" class="primary">Updated addresses.geojson</button>
+  <button id="dlCsv">New points as CSV</button>
+  <p class="note">Points are kept in this browser until you clear them. Replace <code>data/addresses.geojson</code> to publish.</p>
+  <button id="clearAdded">Clear my points</button>
+</aside>
+<div id="geo"><div id="img" class="map"></div><div id="ref" class="map"></div></div>
+<div id="anc" class="map" hidden></div>
+</main></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet-imageoverlay-rotated@0.2.1/Leaflet.ImageOverlay.Rotated.min.js"></script>
+<script src="common.js"></script>
+<script src="tools.js"></script></body></html>
