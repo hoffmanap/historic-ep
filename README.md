@@ -22,6 +22,9 @@ Opening `index.html` by double-clicking will not load the data.
 - `sheets/`, `thumbs/`: web copies of the sheets. Originals are not in this repo.
 - `data/manifest.json`: three map corners (lat, lon) per sheet.
 - `data/addresses.geojson`: address points (`address`, `use`), exported from the ArcGIS shapefile.
+- `data/census1930.geojson`: households and people per 1930 address on the added sheets, built by `scripts/build_1930.py`.
+  Source: Urban Transition Historical GIS Project (John Logan, Brown University). Locations are approximate.
+  Do not commit the person-level census file.
 - `data/pending.json`, `pending/`: sheets still waiting to be georeferenced.
 
 Dot colors group the `use` text; the original wording is kept in each popup.

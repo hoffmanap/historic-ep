@@ -14,6 +14,7 @@
   <h2>Sanborn sheet opacity</h2>
   <input id="op" type="range" min="0" max="100" value="100">
   <p class="note">Only some buildings have address points so far. A sheet without dots has not been anchored yet; it does not mean the buildings were empty.</p>
+  <p class="note">Open rings are 1930 census addresses on the added sheets: counts only, with approximate locations. Source: Urban Transition Historical GIS Project (John Logan, Brown University).</p>
 </aside>
 <div id="map" class="map"></div>
 </main></div>
@@ -22,7 +23,7 @@
 <script src="common.js"></script>
 <script>
 (async () => {
-  const [manifest, geo] = await Promise.all(['data/manifest.json', 'data/addresses.geojson'].map(u => fetch(u).then(r => r.json())));
+  const [manifest, geo, census] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/census1930.geojson'].map(u => fetch(u).then(r => r.json())));
   const map = L.map('map', { zoomSnap: .5, maxZoom: 21 });
   const bases = baseLayers(); bases['Grayscale streets'].addTo(map);
   const op = document.getElementById('op');
@@ -35,7 +36,16 @@
     return { ...p, ll, g, m };
   });
   const dots = L.layerGroup().addTo(map);
-  L.control.layers(bases, { 'Sanborn sheets': sheets.group, 'Address points': dots }).addTo(map);
+  // 1930 census: counts per address, drawn as open rings so they read differently from the building-use dots.
+  const homes = census.features.map(f => {
+    const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]);
+    const text = p.households + (p.households === 1 ? ' household, ' : ' households, ') + p.people + (p.people === 1 ? ' person' : ' people');
+    const m = L.circleMarker(ll, { renderer, radius: 4, color: '#1d1a17', weight: 1.5, fillColor: '#fff', fillOpacity: .7 })
+      .bindPopup('<b>' + esc(p.address) + '</b><br>1930 census: ' + text + '<br><small>Location is approximate.</small>');
+    return { ...p, ll, m, text };
+  });
+  const rings = L.layerGroup(homes.map(h => h.m)).addTo(map);
+  L.control.layers(bases, { 'Sanborn sheets': sheets.group, 'Address points': dots, '1930 census addresses': rings }).addTo(map);
   function draw() { dots.clearLayers(); points.forEach(p => off.has(p.g) || dots.addLayer(p.m)); }
   const legend = document.getElementById('legend');
   legend.innerHTML = USE_GROUPS.map((g, i) => '<label class="use"><input type="checkbox" checked data-i="' + i + '"><i style="background:' + g[1] + '"></i>' + esc(g[0]) + '<b></b></label>').join('');
@@ -52,13 +62,17 @@
   q.oninput = () => {
     const t = q.value.trim().toLowerCase(); hits.innerHTML = '';
     if (t.length < 2) return;
-    points.filter(p => p.address.toLowerCase().includes(t)).slice(0, 12).forEach(p => {
+    const match = p => p.address.toLowerCase().includes(t);
+    const add = (p, note, show) => {
       const d = document.createElement('div'); d.className = 'hit';
-      d.innerHTML = esc(p.address) + '<br><small>' + esc(p.use) + '</small>';
-      d.onclick = () => { off.delete(p.g); legend.querySelector('[data-i="' + p.g + '"]').checked = true; draw(); map.setView(p.ll, 19); p.m.openPopup(); };
+      d.innerHTML = esc(p.address) + '<br><small>' + esc(note) + '</small>';
+      d.onclick = () => { show(); map.setView(p.ll, 19); p.m.openPopup(); };
       hits.appendChild(d);
-    });
-    if (!hits.children.length) hits.innerHTML = '<p class="note">No anchored address matches.</p>';
+    };
+    points.filter(match).slice(0, 12).forEach(p => add(p, p.use, () => {
+      off.delete(p.g); legend.querySelector('[data-i="' + p.g + '"]').checked = true; draw(); }));
+    homes.filter(match).slice(0, 12 - hits.children.length).forEach(p => add(p, '1930 census: ' + p.text, () => rings.addTo(map)));
+    if (!hits.children.length) hits.innerHTML = '<p class="note">No address matches.</p>';
   };
   draw();
   map.fitBounds(L.latLngBounds(points.map(p => p.ll)).pad(.05));
