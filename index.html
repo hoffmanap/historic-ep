@@ -14,7 +14,7 @@
   <h2>Sanborn sheet opacity</h2>
   <input id="op" type="range" min="0" max="100" value="100">
   <p class="note">Only some buildings have address points so far. A sheet without dots has not been anchored yet; it does not mean the buildings were empty.</p>
-  <p class="note">Open rings are 1930 census addresses on the added sheets: counts only, with approximate locations. Source: Urban Transition Historical GIS Project (John Logan, Brown University).</p>
+  <p class="note">Open rings are 1930 census addresses on the added sheets: counts only, with approximate locations. Dots show 1930 counts where the address matches. Source: Urban Transition Historical GIS Project (John Logan, Brown University).</p>
 </aside>
 <div id="map" class="map"></div>
 </main></div>
@@ -23,23 +23,29 @@
 <script src="common.js"></script>
 <script>
 (async () => {
-  const [manifest, geo, census] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/census1930.geojson'].map(u => fetch(u).then(r => r.json())));
+  const [manifest, geo, census, joined] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/census1930.geojson', 'data/census1930_points.json'].map(u => fetch(u).then(r => r.json())));
   const map = L.map('map', { zoomSnap: .5, maxZoom: 21 });
   const bases = baseLayers(); bases['Grayscale streets'].addTo(map);
   const op = document.getElementById('op');
   const sheets = sheetLayer(map, manifest, () => op.value / 100);
   const off = new Set(), renderer = L.canvas({ padding: .5 });
+  const households = (h, n) => h + (h === 1 ? ' household, ' : ' households, ') + n + (n === 1 ? ' person' : ' people');
+  const counts = a => {
+    const c = joined[a];
+    if (!c) return '<br><small>1930 census: no match for this address.</small>';
+    return '<br>1930 census: ' + households(c[0], c[1]) + (c[2] ? '' : '<br><small>Matched without N/S/E/W.</small>');
+  };
   const points = geo.features.map(f => {
     const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), g = useGroup(p.use);
     const m = L.circleMarker(ll, { renderer, radius: 5, color: '#fff', weight: 1, fillColor: USE_GROUPS[g][1], fillOpacity: .95 })
-      .bindPopup('<b>' + esc(p.address || 'No address recorded') + '</b><br>' + esc(p.use || 'Use not recorded'));
+      .bindPopup('<b>' + esc(p.address || 'No address recorded') + '</b><br>' + esc(p.use || 'Use not recorded') + counts(p.address));
     return { ...p, ll, g, m };
   });
   const dots = L.layerGroup().addTo(map);
   // 1930 census: counts per address, drawn as open rings so they read differently from the building-use dots.
   const homes = census.features.map(f => {
     const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]);
-    const text = p.households + (p.households === 1 ? ' household, ' : ' households, ') + p.people + (p.people === 1 ? ' person' : ' people');
+    const text = households(p.households, p.people);
     const m = L.circleMarker(ll, { renderer, radius: 4, color: '#1d1a17', weight: 1.5, fillColor: '#fff', fillOpacity: .7 })
       .bindPopup('<b>' + esc(p.address) + '</b><br>1930 census: ' + text + '<br><small>Location is approximate.</small>');
     return { ...p, ll, m, text };

@@ -24,6 +24,7 @@ Opening `index.html` by double-clicking will not load the data.
 - `data/addresses.geojson`: address points (`address`, `use`), exported from the ArcGIS shapefile.
 - `data/census1930.geojson`: households and people per 1930 address on the added sheets, built by `scripts/build_1930.py`.
   Source: Urban Transition Historical GIS Project (John Logan, Brown University). Locations are approximate.
+  `data/census1930_points.json` joins the same counts to the hand-placed points by address.
   Do not commit the person-level census file.
 - `data/pending.json`, `pending/`: sheets still waiting to be georeferenced.
 
