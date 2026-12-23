@@ -13,13 +13,25 @@ function useGroup(use) { return USE_GROUPS.findIndex(g => g[2].test((use || '').
 const HAS_UPPER_LODGING = u => /(lodging|rooms).*(floor)|floor.*lodging/i.test(u || '');
 
 function baseLayers() {
+  const esri = (service, opts) => L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/' + service + '/MapServer/tile/{z}/{y}/{x}',
+    { maxZoom: 21, maxNativeZoom: 19, ...opts });
   return {
-    'Streets': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }),
-    'Aerial (today)': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 21, maxNativeZoom: 19, attribution: 'Imagery &copy; Esri' })
+    'Grayscale streets': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      { maxZoom: 21, maxNativeZoom: 19, className: 'gray-tiles', attribution: '&copy; OpenStreetMap contributors' }),
+    'Aerial with street labels': L.layerGroup([
+      esri('World_Imagery', { attribution: 'Imagery and labels &copy; Esri' }),
+      // labels sit above the sheets so street names stay readable
+      esri('Reference/World_Transportation', { pane: 'labels' })
+    ])
   };
 }
+// A pane above the sheets and below the address points, for street labels.
+L.Map.addInitHook(function () {
+  const p = this.createPane('labels');
+  p.style.zIndex = 380;
+  p.style.pointerEvents = 'none';
+});
 
 // Sheets: small thumbnails when zoomed out, full images only for what is on screen.
 function sheetLayer(map, manifest, getOpacity) {

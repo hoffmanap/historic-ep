@@ -24,7 +24,7 @@
 (async () => {
   const [manifest, geo] = await Promise.all(['data/manifest.json', 'data/addresses.geojson'].map(u => fetch(u).then(r => r.json())));
   const map = L.map('map', { zoomSnap: .5, maxZoom: 21 });
-  const bases = baseLayers(); bases.Streets.addTo(map);
+  const bases = baseLayers(); bases['Grayscale streets'].addTo(map);
   const op = document.getElementById('op');
   const sheets = sheetLayer(map, manifest, () => op.value / 100);
   const off = new Set(), renderer = L.canvas({ padding: .5 });

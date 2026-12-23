@@ -48,7 +48,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   const img = L.map('img', { crs: L.CRS.Simple, minZoom: -5, maxZoom: 3, zoomSnap: .25, attributionControl: false });
   img.setView([0, 0], 0);
   const ref = L.map('ref', { maxZoom: 21, zoomSnap: .5 }).setView(center, 16);
-  const bases = baseLayers(); bases.Streets.addTo(ref);
+  const bases = baseLayers(); bases['Grayscale streets'].addTo(ref);
   const placed = sheetLayer(ref, manifest, () => .6);
   L.control.layers(bases, { 'Placed sheets': placed.group }).addTo(ref);
   placed.refresh();
@@ -135,7 +135,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   let anc = null, added = store.get('eps-added', []), mine;
   function initAnchor() {
     anc = L.map('anc', { maxZoom: 21, zoomSnap: .5 }).setView(center, 18);
-    const b = baseLayers(); b.Streets.addTo(anc);
+    const b = baseLayers(); b['Grayscale streets'].addTo(anc);
     const sh = sheetLayer(anc, manifest, () => 1); sh.refresh();
     L.control.layers(b, { 'Sanborn sheets': sh.group }).addTo(anc);
     const r = L.canvas();
