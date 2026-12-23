@@ -38,6 +38,8 @@ function sheetLayer(map, manifest, getOpacity) {
   const pane = map.createPane('sheets');
   pane.style.zIndex = 350;
   pane.style.mixBlendMode = 'multiply';
+  // Multiply reads well on the pale street map but hides the sheets on dark imagery.
+  map.on('baselayerchange', e => { pane.style.mixBlendMode = /Aerial/.test(e.name) ? 'normal' : 'multiply'; });
   const group = L.layerGroup().addTo(map);
   const live = new Map();
   const corners = s => [L.latLng(s.topleft), L.latLng(s.topright), L.latLng(s.bottomleft)];
