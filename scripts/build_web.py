@@ -24,10 +24,10 @@ while off<len(s):
 gj=out+'/data/addresses.geojson'
 if os.path.exists(gj):
     prev=json.load(open(gj))['features']
-    moved={f['properties']['address'].lower():f['geometry'] for f in prev if f['properties'].get('moved')}
-    for f in feats:
-        a=f['properties']['address'].lower()
-        if a in moved: f['geometry']=moved[a]; f['properties']['moved']=True
+    # Edits made in the tool (moved, renamed, new use) win over the shapefile.
+    edited={f['properties'].get('was',f['properties']['address']).lower():f for f in prev
+            if not f['properties'].get('added') and (f['properties'].get('edited') or f['properties'].get('moved'))}
+    feats=[edited.get(f['properties']['address'].lower(),f) for f in feats]
     have={f['properties']['address'].lower() for f in feats}
     feats+=[f for f in json.load(open(gj))['features'] if f['properties'].get('added') and f['properties']['address'].lower() not in have]
 json.dump({'type':'FeatureCollection','features':feats},open(gj,'w'))

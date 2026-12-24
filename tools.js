@@ -132,23 +132,59 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   };
 
   // ---- anchor addresses ----
-  let anc = null, added = store.get('eps-added', []), moved = store.get('eps-moved', {}), mine;
+  let anc = null, added = store.get('eps-added', []), edits = store.get('eps-edits', {}), mine;
   const dot = kind => L.divIcon({ className: 'adot ' + kind, iconSize: [13, 13] });
-  const countMoved = () => { const n = Object.keys(moved).length; $('moved').textContent = n ? n + ' existing point' + (n > 1 ? 's' : '') + ' moved. Download the file to keep the change.' : ''; };
+  const saveEdits = () => {
+    store.set('eps-edits', edits);
+    const n = Object.keys(edits).length;
+    $('moved').textContent = n ? n + ' existing point' + (n > 1 ? 's' : '') + ' changed. Download the file to keep the change.' : '';
+  };
+  // moves made before editing existed
+  Object.entries(store.get('eps-moved', {})).forEach(([id, at]) => { edits[id] = { ...edits[id], at }; });
+  store.set('eps-moved', {});
+  const current = f => ({ ...f.properties, at: f.geometry.coordinates, ...edits[f.id0] });
+
+  // A small form in a popup to change a point's address or use.
+  function editor(marker, values, save) {
+    marker.bindPopup(() => {
+      const box = document.createElement('form'), v = values();
+      box.className = 'edit';
+      box.innerHTML = '<label>Address<input name="address" value="' + esc(v.address) + '"></label><label>Use<input name="use" list="uses" value="' + esc(v.use) + '"></label><button class="primary">Save</button>';
+      box.onsubmit = e => {
+        e.preventDefault();
+        const address = box.address.value.trim();
+        if (address) { marker.closePopup(); save({ address, use: box.use.value.trim() }); }
+      };
+      return box;
+    });
+    return marker;
+  }
+  function drawOld(f) {
+    const v = current(f);
+    const m = L.marker([v.at[1], v.at[0]], { icon: dot('old'), draggable: true })
+      .bindTooltip(esc(v.address) + ' · ' + esc(v.use))
+      .on('dragend', e => {
+        const l = e.target.getLatLng();
+        edits[f.id0] = { ...edits[f.id0], at: [+l.lng.toFixed(7), +l.lat.toFixed(7)] };
+        saveEdits();
+      })
+      .addTo(anc);
+    editor(m, () => current(f), change => {
+      edits[f.id0] = { ...edits[f.id0], ...change };
+      saveEdits(); m.setTooltipContent(esc(change.address) + ' · ' + esc(change.use));
+    });
+  }
   function initAnchor() {
     anc = L.map('anc', { maxZoom: 21, zoomSnap: .5 }).setView(center, 18);
     const b = baseLayers(); b['Grayscale streets'].addTo(anc);
     const sh = sheetLayer(anc, manifest, () => 1); sh.refresh();
     L.control.layers(b, { 'Sanborn sheets': sh.group }).addTo(anc);
-    geo.features.forEach(f => {
-      const c = f.geometry.coordinates, id = f.properties.address + '@' + c.join(',');
-      f.id0 = id;
-      L.marker(moved[id] ? [moved[id][1], moved[id][0]] : [c[1], c[0]], { icon: dot('old'), draggable: true })
-        .bindTooltip(esc(f.properties.address) + ' · ' + esc(f.properties.use))
-        .on('dragend', e => { const l = e.target.getLatLng(); moved[id] = [+l.lng.toFixed(7), +l.lat.toFixed(7)]; store.set('eps-moved', moved); countMoved(); })
-        .addTo(anc);
-    });
-    countMoved();
+    // Changes to published points are kept by their original address and position.
+    const ids = new Set();
+    geo.features.forEach(f => { f.id0 = f.properties.address + '@' + f.geometry.coordinates.join(','); ids.add(f.id0); });
+    Object.keys(edits).forEach(id => { if (!ids.has(id)) delete edits[id]; });  // already published
+    geo.features.forEach(drawOld);
+    saveEdits();
     // Saved points that have since been published would otherwise be added twice.
     const published = new Set(geo.features.map(f => f.properties.address + '@' + f.geometry.coordinates.join(',')));
     added = added.filter(p => !published.has(p.address + '@' + [p.lng, p.lat].join(',')));
@@ -183,7 +219,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   function planned() {
     const a = +$('from').value, b = +$('to').value, street = $('street').value.trim();
     if (ends.length < 2 || !a || !b || a === b || !street) return [];
-    const have = new Set(geo.features.map(f => f.properties.address).concat(added.map(p => p.address)).map(s => String(s).toLowerCase()));
+    const have = new Set(geo.features.map(f => current(f).address).concat(added.map(p => p.address)).map(s => String(s).toLowerCase()));
     const out = [];
     for (const item of $('nums').value.split(/[,\n]+/).map(s => s.trim())) {
       const f = (num(item) - a) / (b - a), address = item + ' ' + street;
@@ -229,18 +265,27 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   function drawAdded() {
     store.set('eps-added', added);
     mine.clearLayers();
-    added.forEach((p, i) => L.marker([p.lat, p.lng], { icon: pin(i + 1), draggable: true })
-      .bindTooltip(esc(p.address) + ' · ' + esc(p.use))
-      .on('dragend', e => { const l = e.target.getLatLng(); p.lat = +l.lat.toFixed(7); p.lng = +l.lng.toFixed(7); delete p.estimated; drawAdded(); }).addTo(mine));
+    added.forEach((p, i) => {
+      const m = L.marker([p.lat, p.lng], { icon: pin(i + 1), draggable: true })
+        .bindTooltip(esc(p.address) + ' · ' + esc(p.use))
+        .on('dragend', e => { const l = e.target.getLatLng(); p.lat = +l.lat.toFixed(7); p.lng = +l.lng.toFixed(7); delete p.estimated; drawAdded(); }).addTo(mine);
+      editor(m, () => p, change => { Object.assign(p, change); drawAdded(); });
+    });
     $('n').textContent = added.length;
     $('added').innerHTML = added.map((p, i) => '<div class="hit"><span class="x" data-i="' + i + '">×</span>' + (i + 1) + '. ' + esc(p.address) + '<br><small>' + esc(p.use) + '</small></div>').join('');
   }
   $('uses').innerHTML = [...new Set(geo.features.map(f => f.properties.use))].filter(Boolean).sort().map(u => '<option value="' + esc(u) + '">').join('');
   $('added').onclick = e => { if (e.target.dataset.i != null) { added.splice(+e.target.dataset.i, 1); drawAdded(); } };
   $('clearAdded').onclick = () => { if (confirm('Remove all points added in this browser?')) { added = []; drawAdded(); } };
-  $('undoMoves').onclick = () => { if (confirm('Put moved points back where they were?')) { store.set('eps-moved', {}); location.hash = '#anchor'; location.reload(); } };
-  $('dlGeo').onclick = () => download('addresses.geojson', JSON.stringify({ type: 'FeatureCollection', features: geo.features.map(({ id0, ...f }) => moved[id0]
-    ? { ...f, geometry: { type: 'Point', coordinates: moved[id0] }, properties: { ...f.properties, estimated: undefined, moved: true } } : f).concat(added.map(p =>
+  $('undoMoves').onclick = () => { if (confirm('Undo your unpublished changes to grey dots?')) { store.set('eps-edits', {}); location.hash = '#anchor'; location.reload(); } };
+  $('dlGeo').onclick = () => download('addresses.geojson', JSON.stringify({ type: 'FeatureCollection', features: geo.features.map(({ id0, ...f }) => {
+    const e = edits[id0];
+    if (!e) return f;
+    const { at, ...change } = e, p = { ...f.properties, ...change, edited: true };
+    if (at) delete p.estimated;
+    if (p.address !== f.properties.address) p.was = f.properties.was || f.properties.address;
+    return { ...f, geometry: at ? { type: 'Point', coordinates: at } : f.geometry, properties: p };
+  }).concat(added.map(p =>
     ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use, added: true, ...(p.estimated && { estimated: true }) } }))) }));
   const cell = s => { s = String(s); if (/^[=+\-@]/.test(s) && isNaN(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   $('dlCsv').onclick = () => download('new_addresses.csv', 'address,use,lat,lng,estimated\n' + added.map(p => [p.address, p.use, p.lat, p.lng, p.estimated ? 'yes' : ''].map(cell).join(',')).join('\n'), 'text/csv');
