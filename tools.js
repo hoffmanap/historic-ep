@@ -55,8 +55,24 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   const marks = [L.layerGroup().addTo(img), L.layerGroup().addTo(ref)];
   let sheet = null, pairs = [], half = null, preview = null, imgLayer = null, t = null;
 
-  waiting.forEach((w, i) => $('pending').add(new Option('Sheet ' + w.sheet, i)));
-  function load(url, name, fullWidth) {
+  // Sheets that hold several separate maps are listed once per part.
+  const parts = await get('data/parts.json', {});
+  const choices = waiting.flatMap(w => !parts[w.sheet] ? [{ ...w, label: 'Sheet ' + w.sheet }] :
+    parts[w.sheet].map(p => ({ ...w, sheet: w.sheet + p.id, poly: p.poly, label: 'Sheet ' + w.sheet + p.id + ' – ' + p.label })));
+  choices.forEach((c, i) => $('pending').add(new Option(c.label, i)));
+  // Blank out everything outside a part. The image keeps its size, so the world file still refers to the whole scan.
+  function cut(url, poly, done) {
+    const el = new Image();
+    el.onload = () => {
+      const cv = document.createElement('canvas'), g = cv.getContext('2d');
+      cv.width = el.naturalWidth; cv.height = el.naturalHeight;
+      g.beginPath(); poly.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x * cv.width, y * cv.height)); g.clip();
+      g.drawImage(el, 0, 0);
+      done(cv.toDataURL('image/png'));
+    };
+    el.src = url;
+  }
+  function load(url, name, fullWidth, poly) {
     const el = new Image();
     el.onload = () => {
       // fullWidth = width of the original scan, so the world file matches it
@@ -65,12 +81,17 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
       if (imgLayer) img.removeLayer(imgLayer);
       const b = [[-sheet.h, 0], [0, sheet.w]];
       imgLayer = L.imageOverlay(url, b).addTo(img);
-      img.invalidateSize(); img.fitBounds(b, { animate: false });
+      const xs = poly ? poly.map(p => p[0]) : [0, 1], ys = poly ? poly.map(p => p[1]) : [0, 1];
+      img.invalidateSize(); img.fitBounds([[-Math.max(...ys) * sheet.h, Math.min(...xs) * sheet.w], [-Math.min(...ys) * sheet.h, Math.max(...xs) * sheet.w]], { animate: false });
       pairs = store.get('eps-pairs-' + name, []); half = null; update();
     };
     el.src = url;
   }
-  $('pending').onchange = e => { const w = waiting[e.target.value]; if (w) load(w.file, w.sheet, w.px); };
+  $('pending').onchange = e => {
+    const w = choices[e.target.value];
+    if (!w) return;
+    if (w.poly) cut(w.file, w.poly, url => load(url, w.sheet, w.px, w.poly)); else load(w.file, w.sheet, w.px);
+  };
   $('file').onchange = e => { const f = e.target.files[0]; if (f) load(URL.createObjectURL(f), f.name.replace(/\.\w+$/, '')); };
 
   img.on('click', e => {
