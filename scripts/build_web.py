@@ -23,6 +23,11 @@ while off<len(s):
 # Keep points made with the anchor tool: they are not in the shapefile.
 gj=out+'/data/addresses.geojson'
 if os.path.exists(gj):
+    prev=json.load(open(gj))['features']
+    moved={f['properties']['address'].lower():f['geometry'] for f in prev if f['properties'].get('moved')}
+    for f in feats:
+        a=f['properties']['address'].lower()
+        if a in moved: f['geometry']=moved[a]; f['properties']['moved']=True
     have={f['properties']['address'].lower() for f in feats}
     feats+=[f for f in json.load(open(gj))['features'] if f['properties'].get('added') and f['properties']['address'].lower() not in have]
 json.dump({'type':'FeatureCollection','features':feats},open(gj,'w'))

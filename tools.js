@@ -132,15 +132,23 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   };
 
   // ---- anchor addresses ----
-  let anc = null, added = store.get('eps-added', []), mine;
+  let anc = null, added = store.get('eps-added', []), moved = store.get('eps-moved', {}), mine;
+  const dot = kind => L.divIcon({ className: 'adot ' + kind, iconSize: [13, 13] });
+  const countMoved = () => { const n = Object.keys(moved).length; $('moved').textContent = n ? n + ' existing point' + (n > 1 ? 's' : '') + ' moved. Download the file to keep the change.' : ''; };
   function initAnchor() {
     anc = L.map('anc', { maxZoom: 21, zoomSnap: .5 }).setView(center, 18);
     const b = baseLayers(); b['Grayscale streets'].addTo(anc);
     const sh = sheetLayer(anc, manifest, () => 1); sh.refresh();
     L.control.layers(b, { 'Sanborn sheets': sh.group }).addTo(anc);
-    const r = L.canvas();
-    geo.features.forEach(f => L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { renderer: r, radius: 5, color: '#fff', weight: 1, fillColor: '#666', fillOpacity: .9 })
-      .bindTooltip(esc(f.properties.address) + ' · ' + esc(f.properties.use)).addTo(anc));
+    geo.features.forEach(f => {
+      const c = f.geometry.coordinates, id = f.properties.address + '@' + c.join(',');
+      f.id0 = id;
+      L.marker(moved[id] ? [moved[id][1], moved[id][0]] : [c[1], c[0]], { icon: dot('old'), draggable: true })
+        .bindTooltip(esc(f.properties.address) + ' · ' + esc(f.properties.use))
+        .on('dragend', e => { const l = e.target.getLatLng(); moved[id] = [+l.lng.toFixed(7), +l.lat.toFixed(7)]; store.set('eps-moved', moved); countMoved(); })
+        .addTo(anc);
+    });
+    countMoved();
     mine = L.layerGroup().addTo(anc);
     ghost = L.layerGroup().addTo(anc);
     anc.on('click', e => {
@@ -157,7 +165,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     drawAdded();
   }
   // Block fill: two clicked ends, the numbers between spaced by house number.
-  let ghost = null, ends = [];
+  let ghost = null, ends = [], nudged = {};
   const mode = () => document.querySelector('input[name=mode]:checked').value;
   const num = s => parseInt(s, 10) + (/^\d+\s+1\/2/.test(s) ? .5 : 0);
   function fillNumbers() {
@@ -178,7 +186,8 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
       const f = (num(item) - a) / (b - a), address = item + ' ' + street;
       if (!(f >= 0 && f <= 1) || have.has(address.toLowerCase())) continue;
       have.add(address.toLowerCase());
-      out.push({ address, lat: +(ends[0].lat + (ends[1].lat - ends[0].lat) * f).toFixed(7), lng: +(ends[0].lng + (ends[1].lng - ends[0].lng) * f).toFixed(7), estimated: f > 0 && f < 1 });
+      const at = nudged[address];  // dragged by hand, so no longer an estimate
+      out.push({ address, lat: +(at ? at.lat : ends[0].lat + (ends[1].lat - ends[0].lat) * f).toFixed(7), lng: +(at ? at.lng : ends[0].lng + (ends[1].lng - ends[0].lng) * f).toFixed(7), estimated: !at && f > 0 && f < 1 });
     }
     return out;
   }
@@ -186,8 +195,14 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     if (!ghost) return;
     ghost.clearLayers();
     const list = planned();
-    list.forEach(p => L.circleMarker([p.lat, p.lng], { radius: 6, color: '#111', weight: 2, fillColor: '#fc3', fillOpacity: .9 })
-      .bindTooltip(esc(p.address)).addTo(ghost));
+    list.forEach(p => L.marker([p.lat, p.lng], { icon: dot('new'), draggable: true })
+      .bindTooltip(esc(p.address))
+      .on('dragend', e => {
+        // The first and last dots move the whole line; any other dot moves alone.
+        const l = e.target.getLatLng(), n = num(p.address);
+        if (n === +$('from').value) ends[0] = l; else if (n === +$('to').value) ends[1] = l; else nudged[p.address] = l;
+        drawBlock();
+      }).addTo(ghost));
     ends.forEach((ll, i) => L.marker(ll, { icon: L.divIcon({ className: 'pin end', html: esc($(i ? 'to' : 'from').value || i + 1), iconSize: [42, 20], iconAnchor: [21, 24] }), draggable: true })
       .on('dragend', e => { ends[i] = e.target.getLatLng(); drawBlock(); }).addTo(ghost));
     const need = !$('street').value.trim() || !$('from').value || !$('to').value;
@@ -195,7 +210,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     $('addBlock').disabled = !list.length;
     $('addBlock').textContent = list.length ? 'Add these ' + list.length : 'Add these';
   }
-  function resetBlock() { ends = []; $('from').value = $('to').value = $('nums').value = ''; drawBlock(); }
+  function resetBlock() { ends = []; nudged = {}; $('from').value = $('to').value = $('nums').value = ''; drawBlock(); }
   $('from').oninput = $('to').oninput = fillNumbers;
   $('street').oninput = $('nums').oninput = drawBlock;
   $('resetBlock').onclick = resetBlock;
@@ -213,14 +228,16 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     mine.clearLayers();
     added.forEach((p, i) => L.marker([p.lat, p.lng], { icon: pin(i + 1), draggable: true })
       .bindTooltip(esc(p.address) + ' · ' + esc(p.use))
-      .on('dragend', e => { const l = e.target.getLatLng(); p.lat = +l.lat.toFixed(7); p.lng = +l.lng.toFixed(7); drawAdded(); }).addTo(mine));
+      .on('dragend', e => { const l = e.target.getLatLng(); p.lat = +l.lat.toFixed(7); p.lng = +l.lng.toFixed(7); delete p.estimated; drawAdded(); }).addTo(mine));
     $('n').textContent = added.length;
     $('added').innerHTML = added.map((p, i) => '<div class="hit"><span class="x" data-i="' + i + '">×</span>' + (i + 1) + '. ' + esc(p.address) + '<br><small>' + esc(p.use) + '</small></div>').join('');
   }
   $('uses').innerHTML = [...new Set(geo.features.map(f => f.properties.use))].filter(Boolean).sort().map(u => '<option value="' + esc(u) + '">').join('');
   $('added').onclick = e => { if (e.target.dataset.i != null) { added.splice(+e.target.dataset.i, 1); drawAdded(); } };
   $('clearAdded').onclick = () => { if (confirm('Remove all points added in this browser?')) { added = []; drawAdded(); } };
-  $('dlGeo').onclick = () => download('addresses.geojson', JSON.stringify({ type: 'FeatureCollection', features: geo.features.concat(added.map(p =>
+  $('undoMoves').onclick = () => { if (confirm('Put moved points back where they were?')) { store.set('eps-moved', {}); location.hash = '#anchor'; location.reload(); } };
+  $('dlGeo').onclick = () => download('addresses.geojson', JSON.stringify({ type: 'FeatureCollection', features: geo.features.map(({ id0, ...f }) => moved[id0]
+    ? { ...f, geometry: { type: 'Point', coordinates: moved[id0] }, properties: { ...f.properties, estimated: undefined, moved: true } } : f).concat(added.map(p =>
     ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use, added: true, ...(p.estimated && { estimated: true }) } }))) }));
   const cell = s => { s = String(s); if (/^[=+\-@]/.test(s) && isNaN(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   $('dlCsv').onclick = () => download('new_addresses.csv', 'address,use,lat,lng,estimated\n' + added.map(p => [p.address, p.use, p.lat, p.lng, p.estimated ? 'yes' : ''].map(cell).join(',')).join('\n'), 'text/csv');

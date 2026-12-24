@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="style.css"><title>El Paso Sanborn Tools</title>
-<style>#geo{flex:1;display:flex;min-width:0}#img{flex:1;background:#333;border-right:3px solid var(--accent)}.pin{background:var(--accent);color:#fff;border:1.5px solid #fff;border-radius:50%;text-align:center;font:700 11px/18px system-ui}[hidden]{display:none!important}.modes label{margin-right:12px}.pair{display:flex;gap:6px}.pair input{min-width:0}#nums{width:100%;box-sizing:border-box}.end{background:#111}</style></head><body>
+<style>#geo{flex:1;display:flex;min-width:0}#img{flex:1;background:#333;border-right:3px solid var(--accent)}.pin{background:var(--accent);color:#fff;border:1.5px solid #fff;border-radius:50%;text-align:center;font:700 11px/18px system-ui}[hidden]{display:none!important}.modes label{margin-right:12px}.pair{display:flex;gap:6px}.pair input{min-width:0}#nums{width:100%;box-sizing:border-box}.end{background:#111}.adot{border-radius:50%;box-sizing:border-box;cursor:move}.adot.old{background:#666;border:1.5px solid #fff}.adot.new{background:#fc3;border:2px solid #111}</style></head><body>
 <div id="app">
 <header><h1>Sanborn Tools</h1>
   <div><button id="tabGeo" class="on">1. Georeference a sheet</button><button id="tabAnc">2. Anchor addresses</button></div>
@@ -42,7 +42,9 @@
     <input id="addr" type="text" placeholder="Address, e.g. 214 W Franklin Ave">
     <p class="note">Click the building on the map. The house number steps up by 2 after each click. Drag a new dot to move it.</p>
   </div>
-  <p class="note">Grey dots are already in the atlas.</p>
+  <p class="note">Grey dots are already in the atlas. Any dot can be dragged.</p>
+  <p id="moved" class="note"></p>
+  <button id="undoMoves">Undo moves</button>
   <h2>Added this session (<span id="n">0</span>)</h2>
   <div id="added"></div>
   <button id="dlGeo" class="primary">Updated addresses.geojson</button>
