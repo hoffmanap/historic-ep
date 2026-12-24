@@ -20,7 +20,12 @@ while off<len(s):
     if r[:1]==b'*' or struct.unpack('<i',c[:4])[0]!=1: continue
     lat,lon=ll(*struct.unpack('<2d',c[4:20]))
     feats.append({'type':'Feature','geometry':{'type':'Point','coordinates':[lon,lat]},'properties':{'address':row['Address'],'use':row['Descrip']}})
-json.dump({'type':'FeatureCollection','features':feats},open(out+'/data/addresses.geojson','w'))
+# Keep points made with the anchor tool: they are not in the shapefile.
+gj=out+'/data/addresses.geojson'
+if os.path.exists(gj):
+    have={f['properties']['address'].lower() for f in feats}
+    feats+=[f for f in json.load(open(gj))['features'] if f['properties'].get('added') and f['properties']['address'].lower() not in have]
+json.dump({'type':'FeatureCollection','features':feats},open(gj,'w'))
 
 for d_ in ('sheets','thumbs','data'): os.makedirs(f'{out}/{d_}',exist_ok=True)
 mf=out+'/data/manifest.json'

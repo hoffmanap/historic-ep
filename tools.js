@@ -142,7 +142,12 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     geo.features.forEach(f => L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { renderer: r, radius: 5, color: '#fff', weight: 1, fillColor: '#666', fillOpacity: .9 })
       .bindTooltip(esc(f.properties.address) + ' · ' + esc(f.properties.use)).addTo(anc));
     mine = L.layerGroup().addTo(anc);
+    ghost = L.layerGroup().addTo(anc);
     anc.on('click', e => {
+      if (mode() === 'block') {
+        if (ends.length < 2) { ends.push(e.latlng); drawBlock(); }
+        return;
+      }
       const address = $('addr').value.trim();
       if (!address) { $('addr').focus(); return; }
       added.push({ address, use: $('use').value.trim(), lat: +e.latlng.lat.toFixed(7), lng: +e.latlng.lng.toFixed(7) });
@@ -151,6 +156,58 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     });
     drawAdded();
   }
+  // Block fill: two clicked ends, the numbers between spaced by house number.
+  let ghost = null, ends = [];
+  const mode = () => document.querySelector('input[name=mode]:checked').value;
+  const num = s => parseInt(s, 10) + (/^\d+\s+1\/2/.test(s) ? .5 : 0);
+  function fillNumbers() {
+    const a = +$('from').value, b = +$('to').value, list = [];
+    if (a && b && Math.abs(b - a) <= 200) {
+      const step = (b - a) % 2 ? 1 : 2, dir = b < a ? -step : step;
+      for (let n = a; dir > 0 ? n <= b : n >= b; n += dir) list.push(n);
+    }
+    $('nums').value = list.join(', ');
+    drawBlock();
+  }
+  function planned() {
+    const a = +$('from').value, b = +$('to').value, street = $('street').value.trim();
+    if (ends.length < 2 || !a || !b || a === b || !street) return [];
+    const have = new Set(geo.features.map(f => f.properties.address).concat(added.map(p => p.address)).map(s => String(s).toLowerCase()));
+    const out = [];
+    for (const item of $('nums').value.split(/[,\n]+/).map(s => s.trim())) {
+      const f = (num(item) - a) / (b - a), address = item + ' ' + street;
+      if (!(f >= 0 && f <= 1) || have.has(address.toLowerCase())) continue;
+      have.add(address.toLowerCase());
+      out.push({ address, lat: +(ends[0].lat + (ends[1].lat - ends[0].lat) * f).toFixed(7), lng: +(ends[0].lng + (ends[1].lng - ends[0].lng) * f).toFixed(7), estimated: f > 0 && f < 1 });
+    }
+    return out;
+  }
+  function drawBlock() {
+    if (!ghost) return;
+    ghost.clearLayers();
+    const list = planned();
+    list.forEach(p => L.circleMarker([p.lat, p.lng], { radius: 6, color: '#111', weight: 2, fillColor: '#fc3', fillOpacity: .9 })
+      .bindTooltip(esc(p.address)).addTo(ghost));
+    ends.forEach((ll, i) => L.marker(ll, { icon: L.divIcon({ className: 'pin end', html: esc($(i ? 'to' : 'from').value || i + 1), iconSize: [42, 20], iconAnchor: [21, 24] }), draggable: true })
+      .on('dragend', e => { ends[i] = e.target.getLatLng(); drawBlock(); }).addTo(ghost));
+    const need = !$('street').value.trim() || !$('from').value || !$('to').value;
+    $('ends').textContent = need ? 'Enter the street and both numbers.' : ends.length === 0 ? 'Now click house ' + $('from').value + '.' : ends.length === 1 ? 'Now click house ' + $('to').value + '.' : list.length + ' addresses ready. Check the yellow dots.';
+    $('addBlock').disabled = !list.length;
+    $('addBlock').textContent = list.length ? 'Add these ' + list.length : 'Add these';
+  }
+  function resetBlock() { ends = []; $('from').value = $('to').value = $('nums').value = ''; drawBlock(); }
+  $('from').oninput = $('to').oninput = fillNumbers;
+  $('street').oninput = $('nums').oninput = drawBlock;
+  $('resetBlock').onclick = resetBlock;
+  $('addBlock').onclick = () => {
+    const use = $('use').value.trim();
+    planned().forEach(p => added.push({ ...p, use }));
+    resetBlock(); drawAdded();
+  };
+  document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = () => {
+    $('blockBox').hidden = mode() !== 'block'; $('oneBox').hidden = mode() !== 'one'; resetBlock();
+  });
+
   function drawAdded() {
     store.set('eps-added', added);
     mine.clearLayers();
@@ -164,14 +221,14 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   $('added').onclick = e => { if (e.target.dataset.i != null) { added.splice(+e.target.dataset.i, 1); drawAdded(); } };
   $('clearAdded').onclick = () => { if (confirm('Remove all points added in this browser?')) { added = []; drawAdded(); } };
   $('dlGeo').onclick = () => download('addresses.geojson', JSON.stringify({ type: 'FeatureCollection', features: geo.features.concat(added.map(p =>
-    ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use } }))) }));
+    ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use, added: true, ...(p.estimated && { estimated: true }) } }))) }));
   const cell = s => { s = String(s); if (/^[=+\-@]/.test(s) && isNaN(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
-  $('dlCsv').onclick = () => download('new_addresses.csv', 'address,use,lat,lng\n' + added.map(p => [p.address, p.use, p.lat, p.lng].map(cell).join(',')).join('\n'), 'text/csv');
+  $('dlCsv').onclick = () => download('new_addresses.csv', 'address,use,lat,lng,estimated\n' + added.map(p => [p.address, p.use, p.lat, p.lng, p.estimated ? 'yes' : ''].map(cell).join(',')).join('\n'), 'text/csv');
 
   function tab(a) {
     $('tabAnc').classList.toggle('on', a); $('tabGeo').classList.toggle('on', !a);
     $('sideAnc').hidden = $('anc').hidden = !a; $('sideGeo').hidden = $('geo').hidden = a;
-    if (a && !anc) initAnchor(); else (a ? [anc] : [img, ref]).forEach(m => m.invalidateSize());
+    if (a && !anc) { initAnchor(); drawBlock(); } else (a ? [anc] : [img, ref]).forEach(m => m.invalidateSize());
   }
   $('tabGeo').onclick = () => tab(false); $('tabAnc').onclick = () => tab(true);
   if (location.hash === '#anchor') tab(true);

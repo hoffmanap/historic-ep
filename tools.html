@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="style.css"><title>El Paso Sanborn Tools</title>
-<style>#geo{flex:1;display:flex;min-width:0}#img{flex:1;background:#333;border-right:3px solid var(--accent)}.pin{background:var(--accent);color:#fff;border:1.5px solid #fff;border-radius:50%;text-align:center;font:700 11px/18px system-ui}[hidden]{display:none!important}</style></head><body>
+<style>#geo{flex:1;display:flex;min-width:0}#img{flex:1;background:#333;border-right:3px solid var(--accent)}.pin{background:var(--accent);color:#fff;border:1.5px solid #fff;border-radius:50%;text-align:center;font:700 11px/18px system-ui}[hidden]{display:none!important}.modes label{margin-right:12px}.pair{display:flex;gap:6px}.pair input{min-width:0}#nums{width:100%;box-sizing:border-box}.end{background:#111}</style></head><body>
 <div id="app">
 <header><h1>Sanborn Tools</h1>
   <div><button id="tabGeo" class="on">1. Georeference a sheet</button><button id="tabAnc">2. Anchor addresses</button></div>
@@ -25,10 +25,24 @@
   <p class="note">To publish: save the web image in <code>sheets/</code> and replace <code>data/manifest.json</code>.</p>
 </aside>
 <aside id="sideAnc" hidden>
-  <h2>New point</h2>
-  <input id="addr" type="text" placeholder="Address, e.g. 214 W Franklin Ave">
-  <input id="use" type="text" list="uses" placeholder="Use, e.g. Tenements"><datalist id="uses"></datalist>
-  <p class="note">Fill these in, then click the building on the map. The house number steps up by 2 after each click, so you can walk one side of a street. Drag a new dot to move it. Grey dots are already in the atlas.</p>
+  <div class="modes"><label><input type="radio" name="mode" value="block" checked> Fill a block side</label><label><input type="radio" name="mode" value="one"> One at a time</label></div>
+  <input id="use" type="text" list="uses" placeholder="Use, e.g. Dwelling"><datalist id="uses"></datalist>
+  <div id="blockBox">
+    <input id="street" type="text" placeholder="Street, e.g. Sacramento">
+    <div class="pair"><input id="from" type="number" placeholder="First no."><input id="to" type="number" placeholder="Last no."></div>
+    <p class="note">Click the first house, then the last house, on one side of one block. Drag either end to adjust.</p>
+    <p id="ends" class="note"></p>
+    <label class="note">Numbers to place (delete any with no building, add any like 3012 1/2)</label>
+    <textarea id="nums" rows="4"></textarea>
+    <button id="addBlock" class="primary" disabled>Add these</button>
+    <button id="resetBlock">Start over</button>
+    <p class="note">Addresses are spaced by house number along a straight line. For a curve or a jog, do it in two pieces.</p>
+  </div>
+  <div id="oneBox" hidden>
+    <input id="addr" type="text" placeholder="Address, e.g. 214 W Franklin Ave">
+    <p class="note">Click the building on the map. The house number steps up by 2 after each click. Drag a new dot to move it.</p>
+  </div>
+  <p class="note">Grey dots are already in the atlas.</p>
   <h2>Added this session (<span id="n">0</span>)</h2>
   <div id="added"></div>
   <button id="dlGeo" class="primary">Updated addresses.geojson</button>

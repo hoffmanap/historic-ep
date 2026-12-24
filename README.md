@@ -2,14 +2,14 @@
 
 - **[Open the atlas](https://hoffmanap.github.io/historic-ep/)**: sheets, address points, search and the sheet opacity slider
 - **[Georeferencer](https://hoffmanap.github.io/historic-ep/tools.html#georeference)**: place a new sheet with control points
-- **[Anchor tool](https://hoffmanap.github.io/historic-ep/tools.html#anchor)**: add address points by clicking the map
+- **[Anchor tool](https://hoffmanap.github.io/historic-ep/tools.html#anchor)**: add address points. Click the two end houses on a block side and the ones between are spaced by house number, or add them one at a time
 
 Georeferenced Sanborn fire-insurance sheets of El Paso (1948 set, plus sheets from the 1927–1950 volume) with address points and building uses.
 
 | Page | What it does |
 |---|---|
 | `index.html` | The atlas: sheets, 557 address points, use filters, address search |
-| `tools.html` | Georeference a new sheet with control points, and add address points by clicking the map |
+| `tools.html` | Georeference a new sheet with control points, and add address points. Click the two end houses on a block side and the ones between are spaced by house number, or add them one at a time |
 
 ## Publish (GitHub Pages)
 Settings, Pages, Deploy from a branch, `main`, `/ (root)`.
