@@ -149,6 +149,9 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
         .addTo(anc);
     });
     countMoved();
+    // Saved points that have since been published would otherwise be added twice.
+    const published = new Set(geo.features.map(f => f.properties.address + '@' + f.geometry.coordinates.join(',')));
+    added = added.filter(p => !published.has(p.address + '@' + [p.lng, p.lat].join(',')));
     mine = L.layerGroup().addTo(anc);
     ghost = L.layerGroup().addTo(anc);
     anc.on('click', e => {
