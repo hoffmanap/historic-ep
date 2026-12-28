@@ -6,7 +6,7 @@ Writes address, household count and person count only:
   data/census1930.geojson      the other census addresses, placed in this order:
       1. between two hand-placed points on the same street side and hundred block,
          spaced by house number ("between": true);
-      2. otherwise at the census file's own coordinates, on the 1950-volume sheets only.
+      2. otherwise at the census file's own coordinates, on the 1950-volume sheets and sheets marked "census" in the manifest.
 The person-level input file must not be committed. Needs pandas, numpy, Pillow.
 Run again after adding sheets or points.
 """
@@ -122,7 +122,7 @@ def main(src, repo):
     world = merc(a.lat.values, a.lon.values)
     on_sheet = np.zeros(len(a), bool)
     for s in json.load(open(repo + '/data/manifest.json')):
-        if not s['sheet'].startswith('1950-'):
+        if not (s['sheet'].startswith('1950-') or s.get('census')):
             continue
         alpha = np.array(Image.open(repo + '/' + s['file']).convert('RGBA'))[..., 3]
         h, w = alpha.shape
