@@ -37,7 +37,7 @@ function fitTransform(pairs) {
 const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
 
 (async () => {
-  const get = (u, d) => fetch(u).then(r => r.ok ? r.json() : d).catch(() => d);
+  const get = (u, d) => fetch(u, { cache: 'no-cache' }).then(r => r.ok ? r.json() : d).catch(() => d);
   const manifest = await get('data/manifest.json', []);
   const geo = await get('data/addresses.geojson', { type: 'FeatureCollection', features: [] });
   const waiting = await get('data/pending.json', []);

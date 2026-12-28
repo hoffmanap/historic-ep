@@ -23,7 +23,7 @@
 <script src="common.js"></script>
 <script>
 (async () => {
-  const [manifest, geo, census, joined] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/census1930.geojson', 'data/census1930_points.json'].map(u => fetch(u).then(r => r.json())));
+  const [manifest, geo, census, joined] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/census1930.geojson', 'data/census1930_points.json'].map(u => fetch(u, { cache: 'no-cache' }).then(r => r.json())));
   const map = L.map('map', { zoomSnap: .5, maxZoom: 21 });
   const bases = baseLayers(); bases['Grayscale streets'].addTo(map);
   const op = document.getElementById('op');
