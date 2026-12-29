@@ -418,7 +418,24 @@ def main(repo, f1920, f1930, f1940, ipums):
                 return True
         return False
 
+    # Addresses deleted in the anchor tool; one without N/S/E/W matches the same number and street with one.
+    removed = [k for k in map(key, json.load(open(repo + '/data/addresses.geojson')).get('removed', [])) if k]
+    cut = {k[:2] for k in removed}
+    cut_bare = {k[:2] for k in removed if not k[2]}
+    cut_full = set(removed)
+
+    # N/S/E/W seen for each number and street in any year, so "214 Franklin" and "214 W Franklin" share a dot.
+    seen = {}
+    for d in brown.values():
+        for r in d.drop_duplicates(['B_hn', 'B_stfull']).itertuples():
+            a = census_address(r)
+            if a and a[1][2]:
+                seen.setdefault(a[1][:2], set()).add(a[1][2])
+
     def locate(label, k):
+        if k in cut_full or (k[:2] in cut_bare if k[2] else k[:2] in cut):
+            found = pick(hand, k, hand_sides)
+            return (found[0], found[1], found[2], 0) if found else None
         found = pick(hand, k, hand_sides)
         if found:
             return found[0], found[1], found[2], 0
@@ -440,6 +457,11 @@ def main(repo, f1920, f1930, f1940, ipums):
         for addr, row in rows:
             if not addr:
                 continue
+            label, k = addr
+            if not k[2] and len(seen.get(k[:2], ())) == 1:
+                d0 = next(iter(seen[k[:2]]))
+                number, _, street = label.partition(' 1/2 ' if k[0].endswith('h') else ' ')
+                addr = (number + (' 1/2 ' if k[0].endswith('h') else ' ') + d0.upper() + ' ' + street, (k[0], k[1], d0))
             if addr[1] not in cache:
                 cache[addr[1]] = locate(*addr)
             spot = cache[addr[1]]

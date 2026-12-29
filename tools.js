@@ -157,8 +157,8 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   const dot = kind => L.divIcon({ className: 'adot ' + kind, iconSize: [13, 13] });
   const saveEdits = () => {
     store.set('eps-edits', edits);
-    const n = Object.keys(edits).length;
-    $('moved').textContent = n ? n + ' existing point' + (n > 1 ? 's' : '') + ' changed. Download the file to keep the change.' : '';
+    const n = Object.keys(edits).length, d = del.ids.length, r = del.removed.length;
+    $('moved').textContent = n || d || r ? 'Not yet published: ' + n + ' changed, ' + d + ' grey deleted, ' + r + ' census addresses removed. Download the file to keep this.' : '';
   };
   // moves made before editing existed
   Object.entries(store.get('eps-moved', {})).forEach(([id, at]) => { edits[id] = { ...edits[id], at }; });
@@ -166,11 +166,12 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   const current = f => ({ ...f.properties, at: f.geometry.coordinates, ...edits[f.id0] });
 
   // A small form in a popup to change a point's address or use.
-  function editor(marker, values, save) {
+  function editor(marker, values, save, remove) {
     marker.bindPopup(() => {
       const box = document.createElement('form'), v = values();
       box.className = 'edit';
-      box.innerHTML = '<label>Address<input name="address" value="' + esc(v.address) + '"></label><label>Use<input name="use" list="uses" value="' + esc(v.use) + '"></label><button class="primary">Save</button>';
+      box.innerHTML = '<label>Address<input name="address" value="' + esc(v.address) + '"></label><label>Use<input name="use" list="uses" value="' + esc(v.use) + '"></label><button class="primary">Save</button> <button type="button" class="danger">Delete</button>';
+      box.querySelector('.danger').onclick = () => { marker.closePopup(); remove(); };
       box.onsubmit = e => {
         e.preventDefault();
         const address = box.address.value.trim();
@@ -180,20 +181,75 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     });
     return marker;
   }
+  // ---- deleting and undo ----
+  // Deletions are kept in this browser until the exported file is published. "removed" lists addresses
+  // that must not be placed by estimate again.
+  let del = store.get('eps-del', { ids: [], removed: [] }), deleting = false;
+  const history = [];
+  const snapshot = () => history.push(JSON.stringify({ del, added, edits })) > 100 && history.shift();
+  const keyParts = a => { const [n, dir, street] = addrKey(a).split('|'); return { full: addrKey(a), base: n + '|' + street, dir }; };
+  // An address with no N/S/E/W matches the same number and street with one.
+  function addressSet(list) {
+    const full = new Set(), base = new Set(), bare = new Set();
+    list.forEach(a => { const k = keyParts(a); full.add(k.full); base.add(k.base); if (!k.dir) bare.add(k.base); });
+    return a => { const k = keyParts(a); return full.has(k.full) || (k.dir ? bare.has(k.base) : base.has(k.base)); };
+  }
+  const gone = f => del.ids.includes(f.id0);
+  const livePoints = () => geo.features.filter(f => !gone(f)).map(f => current(f).address).concat(added.map(p => p.address));
+  // Stop the census estimate from coming back for an address that no point has any more.
+  function suppress(addresses) {
+    const still = addressSet(livePoints());
+    addresses.filter(a => a && !still(a)).forEach(a => del.removed.push(a));
+  }
+  function dropItems(items) {
+    if (!items.length) return;
+    snapshot();
+    const addresses = [];
+    items.forEach(it => {
+      if (it.kind === 'old') { del.ids.push(it.f.id0); addresses.push(current(it.f).address); }
+      else if (it.kind === 'new') { added.splice(added.indexOf(it.p), 1); addresses.push(it.p.address); }
+      else addresses.push(...it.spot.addresses);
+    });
+    suppress(addresses);
+    redraw();
+  }
+  function redraw() {
+    store.set('eps-del', del);
+    old.clearLayers();
+    geo.features.filter(f => !gone(f)).forEach(drawOld);
+    estLayer.clearLayers(); shownEst.clear();
+    drawAdded(); saveEdits();
+  }
+  function undo() {
+    const last = history.pop();
+    if (!last) return;
+    ({ del, added, edits } = JSON.parse(last));
+    redraw();
+  }
+  // In delete mode a click on any dot removes it; otherwise it opens the editor.
+  function deletable(marker, item) {
+    marker.item = item;
+    marker.on('click', () => { if (deleting) { marker.closePopup(); dropItems([item]); } });
+    return marker;
+  }
   function drawOld(f) {
     const v = current(f);
     const m = L.marker([v.at[1], v.at[0]], { icon: dot('old'), draggable: true })
       .bindTooltip(esc(v.address) + ' · ' + esc(v.use))
       .on('dragend', e => {
+        snapshot();
         const l = e.target.getLatLng();
         edits[f.id0] = { ...edits[f.id0], at: [+l.lng.toFixed(7), +l.lat.toFixed(7)] };
         saveEdits();
       })
-      .addTo(anc);
+      .addTo(old);
+    const item = { kind: 'old', f };
     editor(m, () => current(f), change => {
+      snapshot();
       edits[f.id0] = { ...edits[f.id0], ...change };
       saveEdits(); m.setTooltipContent(esc(change.address) + ' · ' + esc(change.use));
-    });
+    }, () => dropItems([item]));
+    deletable(m, item);
   }
   function initAnchor() {
     anc = L.map('anc', { maxZoom: 21, zoomSnap: .5 }).setView(center, 18);
@@ -204,8 +260,12 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     const ids = new Set();
     geo.features.forEach(f => { f.id0 = f.properties.address + '@' + f.geometry.coordinates.join(','); ids.add(f.id0); });
     Object.keys(edits).forEach(id => { if (!ids.has(id)) delete edits[id]; });  // already published
-    geo.features.forEach(drawOld);
-    saveEdits();
+    // Deletions that have since been published.
+    del.ids = del.ids.filter(id => ids.has(id));
+    const published0 = new Set(geo.removed || []);
+    del.removed = del.removed.filter(a => !published0.has(a));
+    old = L.layerGroup().addTo(anc);
+    geo.features.filter(f => !gone(f)).forEach(drawOld);
     // Saved points that have since been published would otherwise be added twice.
     const published = new Set(geo.features.map(f => f.properties.address + '@' + f.geometry.coordinates.join(',')));
     added = added.filter(p => !published.has(p.address + '@' + [p.lng, p.lat].join(',')));
@@ -213,19 +273,33 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     anc.on('moveend', drawEst);
     $('showEst').onchange = drawEst;
     mine = L.layerGroup().addTo(anc);
+    $('showRough').onchange = drawEst;
+    $('delMode').onclick = () => setDeleting(!deleting);
+    $('undo').onclick = undo;
+    $('delRough').onclick = () => {
+      const view = anc.getBounds(), items = [];
+      estLayer.eachLayer(m => { if (view.contains(m.getLatLng()) && m.item.spot.rough) items.push(m.item); });
+      if (items.length && confirm('Delete ' + items.length + ' hollow dots on screen? Undo brings them back.')) dropItems(items);
+    };
+    document.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.target.closest('input, textarea') && !$('anc').hidden) { e.preventDefault(); undo(); }
+    });
+    boxDelete();
     ghost = L.layerGroup().addTo(anc);
     anc.on('click', e => {
+      if (deleting) return;
       if (mode() === 'block') {
         if (ends.length < 2) { ends.push(e.latlng); drawBlock(); }
         return;
       }
       const address = $('addr').value.trim();
       if (!address) { $('addr').focus(); return; }
+      snapshot();
       added.push({ address, use: $('use').value.trim(), lat: +e.latlng.lat.toFixed(7), lng: +e.latlng.lng.toFixed(7) });
       $('addr').value = address.replace(/^\d+/, n => +n + 2);
       drawAdded();
     });
-    drawAdded();
+    drawAdded(); saveEdits();
     loadEstimates();
   }
   // Census households whose position was worked out at build time, not placed by hand (blue dots).
@@ -238,45 +312,109 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     if (w.length > 1 && /^(st|street|ave|av|avenue|blvd|rd|road|dr|drive|pl|place|way|ct|court)$/.test(w[w.length - 1])) w.pop();
     return m[1] + (m[2] ? 'h' : '') + '|' + dir + '|' + w.join('');
   };
-  const est = new Map(), shownEst = new Map();
-  let estLayer = null;
+  const spots = [], shownEst = new Map();
+  let estLayer = null, old = null;
   async function loadEstimates() {
+    const found = new Map();
     for (const year of [1920, 1930, 1940]) {
       const data = await get('data/census_' + year + '.json', { addresses: [] });
       data.addresses.forEach(([address, lat, lng, how]) => {
         if (!how) return;
         const k = addrKey(address);
-        if (!est.has(k)) est.set(k, { address, lat, lng, years: [] });
-        est.get(k).years.push(year);
+        if (!found.has(k)) found.set(k, { address, lat, lng, rough: how > 1, years: new Set() });
+        found.get(k).years.add(year);
       });
     }
+    // Addresses within a few metres of each other share one dot.
+    const cells = new Map();
+    found.forEach(p => {
+      const id = Math.round(p.lat / .00004) + ',' + Math.round(p.lng / .00004) + ',' + p.rough;
+      if (!cells.has(id)) { const s = { id, lat: p.lat, lng: p.lng, rough: p.rough, all: [] }; cells.set(id, s); spots.push(s); }
+      cells.get(id).all.push(p);
+    });
     drawEst();
   }
   function drawEst() {
     if (!estLayer) return;
-    const taken = new Set(geo.features.map(f => current(f).address).concat(added.map(p => p.address)).map(addrKey));
-    const on = $('showEst').checked, near = anc.getZoom() >= 18, view = anc.getBounds().pad(.3);
-    for (const [k, p] of est) {
-      const want = on && near && !taken.has(k) && view.contains([p.lat, p.lng]), m = shownEst.get(k);
-      if (!want) { if (m) { estLayer.removeLayer(m); shownEst.delete(k); } continue; }
-      if (!m) shownEst.set(k, estMarker(p).addTo(estLayer));
+    const used = addressSet(livePoints()), removed = addressSet((geo.removed || []).concat(del.removed));
+    const near = anc.getZoom() >= 18, view = anc.getBounds().pad(.3);
+    for (const s of spots) {
+      const left = s.all.filter(p => !used(p.address) && !removed(p.address));
+      const want = near && left.length && $(s.rough ? 'showRough' : 'showEst').checked && view.contains([s.lat, s.lng]);
+      const sig = left.map(p => p.address).join(), m = shownEst.get(s.id);
+      if (m && (!want || m.sig !== sig)) { estLayer.removeLayer(m); shownEst.delete(s.id); }
+      if (want && !shownEst.has(s.id)) {
+        const marker = estMarker(s, left); marker.sig = sig;
+        shownEst.set(s.id, marker.addTo(estLayer));
+      }
     }
-    $('estNote').textContent = !on ? '' : !near ? 'Zoom in to see the blue dots.' : 'Blue dots are already in the census map. Leave the correct ones alone. Drag a wrong one onto its building, or click it to set the use.';
+    $('estNote').textContent = near ? '' : 'Zoom in to see the blue dots.';
   }
   const useOrDwelling = () => $('use').value.trim() || 'Dwelling';
-  function estMarker(p) {
-    const keep = (address, use, at) => { added.push({ address, use, lat: +at.lat.toFixed(7), lng: +at.lng.toFixed(7) }); drawAdded(); };
-    const m = L.marker([p.lat, p.lng], { icon: dot('est'), draggable: true })
-      .bindTooltip(esc(p.address) + ' · estimated, ' + p.years.join(' & '))
-      .on('dragend', e => keep(p.address, useOrDwelling(), e.target.getLatLng()));
-    editor(m, () => ({ address: p.address, use: useOrDwelling() }), c => keep(c.address, c.use, L.latLng(p.lat, p.lng)));
+  function estMarker(s, left) {
+    const item = { kind: 'est', spot: { addresses: left.map(p => p.address), rough: s.rough } };
+    const names = left.map(p => p.address + ' (' + [...p.years].join(', ') + ')');
+    const m = L.marker([s.lat, s.lng], { icon: dot(s.rough ? 'rough' : 'est'), draggable: true })
+      .bindTooltip(names.slice(0, 6).map(esc).join('<br>') + (names.length > 6 ? '<br>and ' + (names.length - 6) + ' more' : ''));
+    const keep = (address, use, at) => { snapshot(); added.push({ address, use, lat: +at.lat.toFixed(7), lng: +at.lng.toFixed(7) }); drawAdded(); };
+    m.on('dragend', e => {
+      // With several addresses on one dot, dragging moves the first; the rest stay for their own turn.
+      keep(left[0].address, useOrDwelling(), e.target.getLatLng());
+    });
+    m.bindPopup(() => {
+      const box = document.createElement('form');
+      box.className = 'edit';
+      box.innerHTML = '<label>Census address<select name="address">' + left.map(p => '<option>' + esc(p.address) + '</option>').join('') +
+        '</select></label><label>Use<input name="use" list="uses" value="' + esc(useOrDwelling()) + '"></label>' +
+        '<button class="primary">Keep here</button> <button type="button" class="danger">Delete</button>' +
+        (left.length > 1 ? ' <button type="button" class="danger all">Delete all ' + left.length + '</button>' : '');
+      box.onsubmit = e => { e.preventDefault(); m.closePopup(); keep(box.address.value, box.use.value.trim(), L.latLng(s.lat, s.lng)); };
+      box.querySelector('.danger').onclick = () => { m.closePopup(); dropItems([{ kind: 'est', spot: { addresses: [box.address.value] } }]); };
+      const all = box.querySelector('.all');
+      if (all) all.onclick = () => { m.closePopup(); dropItems([item]); };
+      return box;
+    });
     // While a block end is being chosen, a click on a blue dot counts as a click on the map.
     m.on('click', e => {
-      if (mode() === 'block' && ends.length < 2 && $('street').value.trim() && $('from').value && $('to').value) {
+      if (!deleting && mode() === 'block' && ends.length < 2 && $('street').value.trim() && $('from').value && $('to').value) {
         m.closePopup(); ends.push(e.latlng); drawBlock();
       }
     });
-    return m;
+    return deletable(m, item);
+  }
+  // Drag a box in delete mode to remove every dot inside it.
+  function boxDelete() {
+    let start = null, rect = null;
+    const el = anc.getContainer();
+    el.addEventListener('pointerdown', e => {
+      if (!deleting || e.button || e.target.closest('.leaflet-control, .leaflet-popup, .leaflet-marker-icon')) return;
+      start = anc.mouseEventToLatLng(e);
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener('pointermove', e => {
+      if (!start) return;
+      const b = L.latLngBounds(start, anc.mouseEventToLatLng(e));
+      if (rect) rect.setBounds(b); else rect = L.rectangle(b, { color: '#b00020', weight: 1.5, interactive: false }).addTo(anc);
+    });
+    el.addEventListener('pointerup', () => {
+      start = null;
+      if (!rect) return;
+      const b = rect.getBounds(), items = [];
+      anc.removeLayer(rect); rect = null;
+      [old, estLayer, mine].forEach(g => g.eachLayer(m => { if (b.contains(m.getLatLng())) items.push(m.item); }));
+      if (items.length < 25 || confirm('Delete ' + items.length + ' dots?')) dropItems(items);
+    });
+  }
+  function setDeleting(on) {
+    deleting = on;
+    $('delMode').textContent = 'Delete mode: ' + (on ? 'on' : 'off');
+    $('delMode').classList.toggle('on', on);
+    $('delNote').textContent = on ? 'Click a dot to delete it, or drag a box around several. Turn off to move the map by dragging; zoom still works.' : 'Or click any single dot and choose Delete.';
+    anc.getContainer().classList.toggle('deleting', on);
+    anc.dragging[on ? 'disable' : 'enable']();
+    anc.boxZoom[on ? 'disable' : 'enable']();
+    anc.closePopup();
+    if (on) resetBlock();
   }
   // Block fill: two clicked ends, the numbers between spaced by house number.
   let ghost = null, ends = [], nudged = {};
@@ -294,7 +432,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   function planned() {
     const a = +$('from').value, b = +$('to').value, street = $('street').value.trim();
     if (ends.length < 2 || !a || !b || a === b || !street) return [];
-    const have = new Set(geo.features.map(f => current(f).address).concat(added.map(p => p.address)).map(s => String(s).toLowerCase()));
+    const have = new Set(livePoints().map(s => String(s).toLowerCase()));
     const out = [];
     for (const item of $('nums').value.split(/[,\n]+/).map(s => s.trim())) {
       const f = (num(item) - a) / (b - a), address = item + ' ' + street;
@@ -330,6 +468,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   $('resetBlock').onclick = resetBlock;
   $('addBlock').onclick = () => {
     const use = $('use').value.trim();
+    snapshot();
     planned().forEach(p => added.push({ ...p, use }));
     resetBlock(); drawAdded();
   };
@@ -341,20 +480,23 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     store.set('eps-added', added);
     mine.clearLayers();
     added.forEach((p, i) => {
+      const item = { kind: 'new', p };
       const m = L.marker([p.lat, p.lng], { icon: pin(i + 1), draggable: true })
         .bindTooltip(esc(p.address) + ' · ' + esc(p.use))
-        .on('dragend', e => { const l = e.target.getLatLng(); p.lat = +l.lat.toFixed(7); p.lng = +l.lng.toFixed(7); delete p.estimated; drawAdded(); }).addTo(mine);
-      editor(m, () => p, change => { Object.assign(p, change); drawAdded(); });
+        .on('dragend', e => { snapshot(); const l = e.target.getLatLng(); p.lat = +l.lat.toFixed(7); p.lng = +l.lng.toFixed(7); delete p.estimated; drawAdded(); }).addTo(mine);
+      editor(m, () => p, change => { snapshot(); Object.assign(p, change); drawAdded(); }, () => dropItems([item]));
+      deletable(m, item);
     });
     $('n').textContent = added.length;
+    $('undo').disabled = !history.length;
     drawEst();
     $('added').innerHTML = added.map((p, i) => '<div class="hit"><span class="x" data-i="' + i + '">×</span>' + (i + 1) + '. ' + esc(p.address) + '<br><small>' + esc(p.use) + '</small></div>').join('');
   }
   $('uses').innerHTML = [...new Set(geo.features.map(f => f.properties.use))].filter(Boolean).sort().map(u => '<option value="' + esc(u) + '">').join('');
-  $('added').onclick = e => { if (e.target.dataset.i != null) { added.splice(+e.target.dataset.i, 1); drawAdded(); } };
-  $('clearAdded').onclick = () => { if (confirm('Remove all points added in this browser?')) { added = []; drawAdded(); } };
-  $('undoMoves').onclick = () => { if (confirm('Undo your unpublished changes to grey dots?')) { store.set('eps-edits', {}); location.hash = '#anchor'; location.reload(); } };
-  $('dlGeo').onclick = () => download('addresses.geojson', JSON.stringify({ type: 'FeatureCollection', features: geo.features.map(({ id0, ...f }) => {
+  $('added').onclick = e => { if (e.target.dataset.i != null) dropItems([{ kind: 'new', p: added[+e.target.dataset.i] }]); };
+  $('clearAdded').onclick = () => { if (confirm('Remove all points added in this browser?')) { snapshot(); added = []; drawAdded(); } };
+  $('undoMoves').onclick = () => { if (confirm('Discard your unpublished grey dot changes and all unpublished deletions?')) { store.set('eps-edits', {}); store.set('eps-del', { ids: [], removed: [] }); location.hash = '#anchor'; location.reload(); } };
+  $('dlGeo').onclick = () => download('addresses.geojson', JSON.stringify({ type: 'FeatureCollection', features: geo.features.filter(f => !gone(f)).map(({ id0, ...f }) => {
     const e = edits[id0];
     if (!e) return f;
     const { at, ...change } = e, p = { ...f.properties, ...change, edited: true };
@@ -362,7 +504,9 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     if (p.address !== f.properties.address) p.was = f.properties.was || f.properties.address;
     return { ...f, geometry: at ? { type: 'Point', coordinates: at } : f.geometry, properties: p };
   }).concat(added.map(p =>
-    ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use, added: true, ...(p.estimated && { estimated: true }) } }))) }));
+    ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use, added: true, ...(p.estimated && { estimated: true }) } }))), removed: removedOut() }));
+  // An address that has a point again is no longer "removed".
+  const removedOut = () => { const has = addressSet(livePoints()); return [...new Set((geo.removed || []).concat(del.removed))].filter(a => !has(a)); };
   const cell = s => { s = String(s); if (/^[=+\-@]/.test(s) && isNaN(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   $('dlCsv').onclick = () => download('new_addresses.csv', 'address,use,lat,lng,estimated\n' + added.map(p => [p.address, p.use, p.lat, p.lng, p.estimated ? 'yes' : ''].map(cell).join(',')).join('\n'), 'text/csv');
 
