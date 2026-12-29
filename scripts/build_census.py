@@ -1,0 +1,258 @@
+"""Build the census layer for 1920, 1930 and 1940.
+
+Usage: python scripts/build_census.py <repo> <1920.csv> <1930.csv> <1940.csv> <ipums .dat.gz>
+The CSVs are the Brown (John Logan) person files; the IPUMS fixed-width extract (usa_00013) adds
+1930 and 1940 household attributes, joined on histid.
+Writes data/census_<year>.json: one row per household, grouped into coarse categories, with no
+names, record IDs or ages. The input files must not be committed. Needs pandas, numpy, Pillow.
+
+Each address is located by the first of:
+  0  the hand-placed address point with that number and street
+  1  spacing by house number between two hand-placed points
+  2  the 1930 file's coordinates for that number and street
+  3  spacing by house number between two 1930 addresses
+Run again after adding sheets or points.
+"""
+import json, math, re, sys
+import numpy as np, pandas as pd
+from PIL import Image
+
+TYPES = {'st', 'street', 'ave', 'av', 'avenue', 'blvd', 'rd', 'road', 'dr', 'drive', 'pl', 'place', 'way', 'ct', 'court'}
+DIRS = {'n': 'n', 's': 's', 'e': 'e', 'w': 'w', 'north': 'n', 'south': 's', 'east': 'e', 'west': 'w'}
+# Spellings of one street that differ between census years and the maps.
+ALIASES = {'saintvrain': 'stvrain', 'sainturain': 'stvrain', 'saintvarin': 'stvrain', 'saintvarine': 'stvrain',
+           'saintveain': 'stvrain', 'yandall': 'yandell', 'riveria': 'rivera', 'happer': 'harper', 'gramma': 'grama',
+           'aryona': 'arizona', 'missiouri': 'missouri', 'maggoffin': 'magoffin', 'magofin': 'magoffin',
+           'sanantonia': 'sanantonio', 'alemeda': 'alameda'}
+MAX_GAP = 250  # metres between the two anchors used to space addresses
+
+
+def key(text):
+    """(house number, street, direction); None if there is no house number."""
+    t = re.sub(r' El Paso, TX$', '', str(text).strip())
+    m = re.match(r'(\d+)(\s+1/2)?\s+(.*)', t)
+    if not m:
+        return None
+    words = re.sub(r'[^a-z0-9 ]', ' ', m[3].lower()).split()
+    direction = ''
+    if len(words) > 1 and words[0] in DIRS:
+        direction, words = DIRS[words[0]], words[1:]
+    if len(words) > 1 and words[-1] in TYPES:
+        words = words[:-1]
+    # A "1/2" address is its own unit and only matches another "1/2" address.
+    street = ''.join(words)
+    return m[1] + ('h' if m[2] else ''), ALIASES.get(street, street), direction
+
+
+def merc(lat, lon):
+    return np.array([np.radians(lon) * 6378137, np.log(np.tan(np.pi / 4 + np.radians(lat) / 2)) * 6378137])
+
+
+def metres(a, b):
+    return math.hypot((a[0] - b[0]) * 110900, (a[1] - b[1]) * 94600)
+
+
+def interpolator(anchors):
+    """anchors: [(address, lat, lon)]. Returns f(address) -> (lat, lon) or None."""
+    groups, sides = {}, {}
+    for address, lat, lon in anchors:
+        k = key(address)
+        if not k:
+            continue
+        n = int(k[0].rstrip('h'))
+        groups.setdefault((k[1], n % 2, n // 100), []).append((n, k[2], lat, lon))
+        sides.setdefault(k[1], set()).add(k[2])
+
+    def place(address):
+        k = key(address)
+        if not k:
+            return None
+        n = int(k[0].rstrip('h'))
+        found = groups.get((k[1], n % 2, n // 100), [])
+        same = [g for g in found if g[1] == k[2]]
+        if not same and len(sides.get(k[1], ())) == 1:
+            same = [g for g in found if not g[1] or not k[2]]
+        below = [g for g in same if g[0] <= n]
+        above = [g for g in same if g[0] >= n]
+        if not below or not above:
+            return None  # never extrapolate past the last anchor
+        lo, hi = max(below)[0], min(above)[0]
+        p = np.mean([g[2:] for g in same if g[0] == lo], axis=0)
+        q = np.mean([g[2:] for g in same if g[0] == hi], axis=0)
+        if metres(p, q) > MAX_GAP:
+            return None
+        f = 0 if hi == lo else (n - lo) / (hi - lo)
+        return tuple(p + (q - p) * f)
+
+    return place
+
+
+def pick(table, k, sides):
+    """Candidate for (number, street, direction); a missing N/S/E/W matches only if it is unambiguous."""
+    found = table.get(k[:2], {})
+    if k[2] in found:
+        return found[k[2]]
+    if len(found) == 1 and len(sides.get(k[:2], ())) <= 1:
+        d, v = next(iter(found.items()))
+        if not d or not k[2]:
+            return v
+    return None
+
+
+def read_brown(path):
+    d = pd.read_csv(path, low_memory=False, dtype=str)
+    d = d.loc[:, ~d.columns.duplicated()]
+    d['histid'] = d.histid.str.upper()
+    return d
+
+
+def census_address(r):
+    """(label, key) from a Brown row, or None."""
+    if not isinstance(r.B_hn, str) or not isinstance(r.B_stfull, str):
+        return None
+    half = ' 1/2' if isinstance(r.M_hn, str) and re.fullmatch(r'\d+\s+1/2', r.M_hn.strip()) else ''
+    street = r.B_stfull.strip()
+    # Some years keep N/S/E/W only in the second spelling of the street.
+    m = re.match(r'\s*(north|south|east|west|[nsew])\b\.?\s', str(r.M_stfull), re.I)
+    k = key(r.B_hn.strip() + half + ' ' + street)
+    if not k:
+        return None
+    if not k[2] and m:
+        d = DIRS[m[1].lower()]
+        k = (k[0], k[1], d)
+        street = d.upper() + ' ' + street
+    return r.B_hn.strip() + half + ' ' + street, k
+
+
+def band(value, edges):
+    """Index of the band holding value; edges are the lower limits of bands 1, 2, ..."""
+    return int(np.searchsorted(edges, value, side='right'))
+
+
+def read_ipums(path):
+    spec = {'year': (1, 4), 'ownershp': (65, 65), 'rent': (68, 71), 'rent30': (72, 75), 'valueh': (76, 82),
+            'relate': (97, 98), 'race': (103, 103), 'hispan': (107, 107), 'bpl': (111, 113),
+            'incwage': (123, 128), 'histid': (131, 166)}
+    d = pd.read_fwf(path, compression='gzip', header=None, names=list(spec), dtype={'histid': str},
+                    colspecs=[(a - 1, b) for a, b in spec.values()])
+    d = d[d.year.isin([1930, 1940])].copy()
+    d['histid'] = d.histid.str.upper()
+    return d.drop(columns='year').set_index('histid')
+
+
+def households(d, year):
+    """One row per household: address, size and category codes (-1 = not recorded)."""
+    rows = []
+    for _, g in d.groupby('B_hh', sort=False):
+        g = g.sort_values('B_head', ascending=False)
+        h = next((g.iloc[i] for i in range(len(g)) if g.iloc[i].B_head == '1'), g.iloc[0])
+        addr = census_address(h)
+        n = len(g)
+        size = band(n, [2, 4, 6, 9])
+        race = bpl = ten = rent = value = wage = lodger = -1
+        if year == 1920:
+            race = {'1': 0, '2': 1, '3': 2}.get(h.B_race, -1)
+        else:
+            if pd.notna(h.hispan):
+                race = 2 if h.race == 2 else 0 if 1 <= h.hispan <= 4 else 1 if h.race == 1 else 3
+                bpl = 0 if h.bpl == 48 else 1 if h.bpl < 100 else 2 if h.bpl == 200 else 3 if h.bpl < 950 else -1
+                ten = {1: 0, 2: 1}.get(h.ownershp, -1)
+                r = h.rent30 if year == 1930 else h.rent
+                if ten == 1 and 0 < r < 9998:
+                    rent = band(r, [10, 20, 30, 50])
+                if ten == 0 and 0 < h.valueh < 9999998:
+                    value = band(h.valueh, [2000, 3500, 5000, 7500])
+                lodger = int((g.relate == 12).any())
+                if year == 1940:
+                    w = g.incwage[g.incwage < 999998]
+                    if len(w):
+                        wage = 0 if w.sum() == 0 else 1 + band(w.sum(), [500, 1000, 2000])
+        rows.append((addr, [n, size, race, bpl, ten, rent, value, wage, lodger]))
+    return rows
+
+
+def main(repo, f1920, f1930, f1940, ipums):
+    hand_features = json.load(open(repo + '/data/addresses.geojson'))['features']
+    hand, hand_points, hand_sides = {}, [], {}
+    for f in hand_features:
+        a, (lon, lat) = f['properties']['address'], f['geometry']['coordinates']
+        k = key(a)
+        if k:
+            hand.setdefault(k[:2], {})[k[2]] = (a, lat, lon)
+            hand_sides.setdefault(k[:2], set()).add(k[2])
+            hand_points.append((a, lat, lon))
+
+    people = read_ipums(ipums)
+    brown = {1920: read_brown(f1920), 1930: read_brown(f1930), 1940: read_brown(f1940)}
+
+    # 1930 coordinates, by address.
+    d = brown[1930].dropna(subset=['lat', 'long']).drop_duplicates('B_hh')
+    spots = {}
+    for r in d.itertuples():
+        a = census_address(r)
+        if a:
+            spots.setdefault(a[1], []).append((float(r.lat), float(r.long)))
+    geo, geo_sides, geo_points = {}, {}, []
+    for k, v in spots.items():
+        lat, lon = np.median(v, axis=0)
+        geo.setdefault(k[:2], {})[k[2]] = (float(lat), float(lon))
+        geo_sides.setdefault(k[:2], set()).add(k[2])
+        geo_points.append((k[0].rstrip('h') + (' 1/2 ' if k[0].endswith('h') else ' ') + k[2] + ' ' + k[1], lat, lon))
+    between_hand, between_1930 = interpolator(hand_points), interpolator(geo_points)
+
+    sheets = []
+    for s in json.load(open(repo + '/data/manifest.json')):
+        alpha = np.array(Image.open(repo + '/' + s['file']).convert('RGBA'))[..., 3] > 0
+        o, b, c = (merc(*s[k]) for k in ('topleft', 'topright', 'bottomleft'))
+        sheets.append((alpha, o, np.linalg.inv(np.array([b - o, c - o]).T)))
+
+    def on_sheet(lat, lon):
+        p = merc(lat, lon)
+        for alpha, o, inv in sheets:
+            u, v = inv @ (p - o)
+            if 0 <= u < 1 and 0 <= v < 1 and alpha[int(v * alpha.shape[0]), int(u * alpha.shape[1])]:
+                return True
+        return False
+
+    def locate(label, k):
+        found = pick(hand, k, hand_sides)
+        if found:
+            return found[0], found[1], found[2], 0
+        k_text = k[0].rstrip('h') + (' 1/2 ' if k[0].endswith('h') else ' ') + k[2] + ' ' + k[1]
+        spot = between_hand(k_text)
+        if spot:
+            return label, spot[0], spot[1], 1
+        for place, find in ((2, lambda: pick(geo, k, geo_sides)), (3, lambda: between_1930(k_text))):
+            spot = find()
+            if spot and on_sheet(*spot):
+                return label, spot[0], spot[1], place
+        return None
+
+    for year, d in brown.items():
+        if year != 1920:
+            d = d.join(people, on='histid')
+        rows = households(d, year)
+        index, addresses, out, cache = {}, [], [], {}
+        for addr, row in rows:
+            if not addr:
+                continue
+            if addr[1] not in cache:
+                cache[addr[1]] = locate(*addr)
+            spot = cache[addr[1]]
+            if not spot:
+                continue
+            label, lat, lon, place = spot
+            if label not in index:
+                index[label] = len(addresses)
+                addresses.append([label, round(float(lat), 6), round(float(lon), 6), place])
+            out.append([index[label]] + row)
+        total = {'households': len(rows), 'people': int(len(d))}
+        json.dump({'total': total, 'addresses': addresses, 'households': out},
+                  open(repo + '/data/census_%d.json' % year, 'w'), separators=(',', ':'))
+        by_place = np.bincount([addresses[r[0]][3] for r in out], minlength=4)
+        print(year, 'mapped', len(out), 'of', len(rows), 'households;', sum(r[1] for r in out), 'of', len(d),
+              'people;', len(addresses), 'addresses; by placement', by_place.tolist())
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:6])

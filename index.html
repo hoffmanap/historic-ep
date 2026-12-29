@@ -8,51 +8,53 @@
   <h2>Find an address</h2>
   <input id="q" type="search" placeholder="e.g. Franklin or 218 W">
   <div id="hits"></div>
-  <h2>Building use (in view)</h2>
-  <div id="legend"></div>
-  <p class="note" id="total"></p>
+  <h2>Show on the map</h2>
+  <div id="modes" class="seg"></div>
+  <div id="census">
+    <label class="field">Color dots by<select id="by"></select></label>
+    <div id="chips"></div>
+    <div id="cats"></div>
+    <p class="note">Uncheck a category to filter it out. Filters stay on when you change the color or the year. Dot size shows people; gray means a tie or not recorded.</p>
+    <h2>Households in view</h2>
+    <div id="tiles"></div>
+    <h2>Same view and filters by year</h2>
+    <div id="years"></div>
+  </div>
+  <div id="use">
+    <h2>Building use (in view)</h2>
+    <div id="legend"></div>
+    <p class="note" id="total"></p>
+    <p class="note">Only some buildings have address points so far. A sheet without dots has not been anchored yet; it does not mean the buildings were empty.</p>
+  </div>
   <h2>Sanborn sheet opacity</h2>
   <input id="op" type="range" min="0" max="100" value="100">
-  <p class="note">Only some buildings have address points so far. A sheet without dots has not been anchored yet; it does not mean the buildings were empty.</p>
-  <p class="note">Open rings are other 1930 census addresses: counts only, with approximate locations. Dots show 1930 counts where the address matches. Source: Urban Transition Historical GIS Project (John Logan, Brown University).</p>
+  <p class="note" id="coverage"></p>
+  <p class="note">The Sanborn sheets date from about 1948 to 1954, so buildings may differ from those standing at the census. Dot locations are approximate. Sources: Urban Transition Historical GIS Project (John Logan, Brown University); IPUMS USA full count, 1930 and 1940.</p>
 </aside>
 <div id="map" class="map"></div>
 </main></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet-imageoverlay-rotated@0.2.1/Leaflet.ImageOverlay.Rotated.min.js"></script>
 <script src="common.js"></script>
+<script src="census.js"></script>
 <script>
 (async () => {
-  const [manifest, geo, census, joined] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/census1930.geojson', 'data/census1930_points.json'].map(u => fetch(u, { cache: 'no-cache' }).then(r => r.json())));
+  const [manifest, geo, ...years] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/census_1920.json', 'data/census_1930.json', 'data/census_1940.json'].map(u => fetch(u, { cache: 'no-cache' }).then(r => r.json())));
   const map = L.map('map', { zoomSnap: .5, maxZoom: 21 });
   const bases = baseLayers(); bases['Grayscale streets'].addTo(map);
   const op = document.getElementById('op');
   const sheets = sheetLayer(map, manifest, () => op.value / 100);
   const off = new Set(), renderer = L.canvas({ padding: .5 });
-  const households = (h, n) => h + (h === 1 ? ' household, ' : ' households, ') + n + (n === 1 ? ' person' : ' people');
-  const counts = a => {
-    const c = joined[a];
-    if (!c) return '<br><small>1930 census: no match for this address.</small>';
-    return '<br>1930 census: ' + households(c[0], c[1]) + (c[2] ? '' : '<br><small>Matched without N/S/E/W.</small>');
-  };
+  const atlasCensus = census(map, renderer, years);
   const points = geo.features.map(f => {
     const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), g = useGroup(p.use);
     const m = L.circleMarker(ll, { renderer, radius: 5, color: '#fff', weight: 1, fillColor: USE_GROUPS[g][1], fillOpacity: .95 })
-      .bindPopup('<b>' + esc(p.address || 'No address recorded') + '</b><br>' + esc(p.use || 'Use not recorded') + counts(p.address) + (p.estimated ? '<br><small>Location estimated between two anchored addresses.</small>' : ''));
+      .bindPopup(() => '<b>' + esc(p.address || 'No address recorded') + '</b><br>' + esc(p.use || 'Use not recorded') + atlasCensus.summary(p.address) + (p.estimated ? '<br><small>Location estimated between two anchored addresses.</small>' : ''));
     return { ...p, ll, g, m };
   });
   const dots = L.layerGroup().addTo(map);
-  // 1930 census: counts per address, drawn as open rings so they read differently from the building-use dots.
-  const homes = census.features.map(f => {
-    const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]);
-    const text = households(p.households, p.people);
-    const m = L.circleMarker(ll, { renderer, radius: 4, color: '#1d1a17', weight: 1.5, fillColor: '#fff', fillOpacity: .7 })
-      .bindPopup('<b>' + esc(p.address) + '</b><br>1930 census: ' + text + '<br><small>Location is approximate.</small>');
-    return { ...p, ll, m, text };
-  });
-  const rings = L.layerGroup(homes.map(h => h.m)).addTo(map);
-  L.control.layers(bases, { 'Sanborn sheets': sheets.group, 'Address points': dots, '1930 census addresses': rings }).addTo(map);
-  function draw() { dots.clearLayers(); points.forEach(p => off.has(p.g) || dots.addLayer(p.m)); }
+  L.control.layers(bases, { 'Sanborn sheets': sheets.group, 'Address points': dots, 'Census dots': atlasCensus.layer }).addTo(map);
+  function draw() { dots.clearLayers(); mode === 'use' && points.forEach(p => off.has(p.g) || dots.addLayer(p.m)); }
   const legend = document.getElementById('legend');
   legend.innerHTML = USE_GROUPS.map((g, i) => '<label class="use"><input type="checkbox" checked data-i="' + i + '"><i style="background:' + g[1] + '"></i>' + esc(g[0]) + '<b></b></label>').join('');
   legend.onchange = e => { const i = +e.target.dataset.i; e.target.checked ? off.delete(i) : off.add(i); draw(); };
@@ -76,13 +78,25 @@
       hits.appendChild(d);
     };
     points.filter(match).slice(0, 12).forEach(p => add(p, p.use, () => {
-      off.delete(p.g); legend.querySelector('[data-i="' + p.g + '"]').checked = true; draw(); }));
-    homes.filter(match).slice(0, 12 - hits.children.length).forEach(p => add(p, '1930 census: ' + p.text, () => rings.addTo(map)));
+      setMode('use'); off.delete(p.g); legend.querySelector('[data-i="' + p.g + '"]').checked = true; draw(); }));
+    atlasCensus.search(t, 12 - hits.children.length).forEach(p => add(p, p.note, p.show));
     if (!hits.children.length) hits.innerHTML = '<p class="note">No address matches.</p>';
   };
-  draw();
+  let mode;
+  const modes = document.getElementById('modes');
+  modes.innerHTML = [['1920', '1920'], ['1930', '1930'], ['1940', '1940'], ['use', 'Building use']]
+    .map(([v, t]) => '<button data-m="' + v + '">' + t + '</button>').join('');
+  function setMode(m) {
+    mode = m;
+    modes.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+    document.getElementById('use').hidden = m !== 'use';
+    document.getElementById('census').hidden = m === 'use';
+    atlasCensus.setYear(m === 'use' ? null : +m);
+    draw();
+  }
+  modes.onclick = e => e.target.dataset.m && setMode(e.target.dataset.m);
   map.fitBounds(L.latLngBounds(points.map(p => p.ll)).pad(.05));
-  sheets.refresh(); count();
-  window.atlas = { map, points, sheets };
+  setMode('1930'); sheets.refresh(); count();
+  window.atlas = { map, points, sheets, setMode };
 })();
 </script></body></html>

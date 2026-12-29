@@ -1,6 +1,6 @@
 # El Paso Sanborn Atlas
 
-- **[Open the atlas](https://hoffmanap.github.io/historic-ep/)**: sheets, address points, search and the sheet opacity slider
+- **[Open the atlas](https://hoffmanap.github.io/historic-ep/)**: sheets, 1920–1940 census households with color-by and filters, building uses, search
 - **[Georeferencer](https://hoffmanap.github.io/historic-ep/tools.html#georeference)**: place a new sheet with control points
 - **[Anchor tool](https://hoffmanap.github.io/historic-ep/tools.html#anchor)**: add address points. Click the two end houses on a block side and the ones between are spaced by house number, or add them one at a time
 
@@ -8,7 +8,7 @@ Georeferenced Sanborn fire-insurance sheets of El Paso (1948 set, plus sheets fr
 
 | Page | What it does |
 |---|---|
-| `index.html` | The atlas: sheets, 557 address points, use filters, address search |
+| `index.html` | The atlas: sheets, 557 census households by year with filters and summary figures, building uses, address search |
 | `tools.html` | Georeference a new sheet with control points, and add address points. Click the two end houses on a block side and the ones between are spaced by house number, or add them one at a time |
 
 ## Publish (GitHub Pages)
@@ -22,10 +22,10 @@ Opening `index.html` by double-clicking will not load the data.
 - `sheets/`, `thumbs/`: web copies of the sheets. Originals are not in this repo.
 - `data/manifest.json`: three map corners (lat, lon) per sheet.
 - `data/addresses.geojson`: address points (`address`, `use`), exported from the ArcGIS shapefile.
-- `data/census1930.geojson`: households and people per 1930 address on the added sheets, built by `scripts/build_1930.py`.
-  Source: Urban Transition Historical GIS Project (John Logan, Brown University). Locations are approximate.
-  `data/census1930_points.json` joins the same counts to the hand-placed points by address.
-  Do not commit the person-level census file.
+- `data/census_1920.json`, `census_1930.json`, `census_1940.json`: one row per located household in grouped
+  categories (no names, record IDs or ages), built by `scripts/build_census.py`.
+  Sources: Urban Transition Historical GIS Project (John Logan, Brown University) and IPUMS USA full count
+  (1930 and 1940). Locations are approximate. Do not commit the person-level files.
 - `data/pending.json`, `pending/`: sheets still waiting to be georeferenced.
 
 Dot colors group the `use` text; the original wording is kept in each popup.

@@ -24,3 +24,23 @@ label.use b{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
 .hit .x{float:right;color:#b00;font-weight:700;padding:0 4px}
 @media(max-width:760px){main{flex-direction:column-reverse}aside{width:100%;max-height:42%;border-right:0;border-top:1px solid var(--line)}}
 .gray-tiles{filter:grayscale(1) contrast(.85) brightness(1.08)}
+[hidden]{display:none!important}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{margin:0}
+.field{display:block;margin:10px 0 6px;font-size:12px;color:var(--soft)}
+.field select{margin-top:3px;color:var(--ink);font-size:14px}
+#chips button{font-size:12px;padding:3px 8px;border-radius:12px}
+label.cat{display:grid;grid-template-columns:auto 11px 1fr auto;gap:2px 7px;align-items:center;padding:3px 0;cursor:pointer}
+label.cat i{width:11px;height:11px;border-radius:50%}
+label.cat b{font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+label.cat b small{display:inline-block;width:32px;font-weight:400;color:var(--soft)}
+label.cat u{grid-column:3/5;height:5px;text-decoration:none}
+label.cat em{display:block;height:100%;border-radius:0 3px 3px 0}
+#tiles{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#tiles div{border:1px solid var(--line);border-radius:6px;padding:5px 8px;background:#fff}
+#tiles small{display:block;color:var(--soft);font-size:11px}
+#tiles b{font-size:16px}
+table.cmp,table.pop{width:100%;border-collapse:collapse;font-size:12px}
+table.cmp td,table.cmp th{border-bottom:1px solid var(--line);padding:3px 2px;text-align:right;font-variant-numeric:tabular-nums}
+table.cmp th:first-child,table.pop th{text-align:left;font-weight:400;color:var(--soft)}
+table.pop th,table.pop td{vertical-align:top;padding:1px 6px 1px 0}

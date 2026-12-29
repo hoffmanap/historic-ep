@@ -1,0 +1,177 @@
+// Census view of the atlas: year switch, color-by, category filters and summary figures.
+// data/census_<year>.json: addresses [label, lat, lon, placement]; households
+// [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers], -1 = not recorded.
+function census(map, renderer, files) {
+  const RAMP = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#0d366b'];
+  const HUES = ['#2a78d6', '#eda100', '#1baf7a', '#4a3aa7'];
+  const GRAY = '#9a958a';
+  const YEARS = [1920, 1930, 1940];
+  const VARS = [
+    { id: 'size', col: 2, name: 'Household size', cats: ['1 person', '2–3', '4–5', '6–8', '9 or more'], colors: RAMP, years: YEARS },
+    { id: 'race', col: 3, name: 'Race / ethnicity of head', colors: HUES, years: YEARS,
+      cats: y => y === 1920 ? ['White (includes Mexican-origin)', 'Black', 'Other'] : ['Hispanic', 'White, not Hispanic', 'Black', 'Asian or other'] },
+    { id: 'bpl', col: 4, name: 'Birthplace of head', cats: ['Texas', 'Other U.S.', 'Mexico', 'Other country'], colors: HUES, years: [1930, 1940] },
+    { id: 'ten', col: 5, name: 'Own or rent', cats: ['Owns', 'Rents'], colors: HUES, years: [1930, 1940] },
+    { id: 'rent', col: 6, name: 'Monthly rent (renters)', cats: ['Under $10', '$10–19', '$20–29', '$30–49', '$50 or more'], colors: RAMP, years: [1930, 1940], na: 'Owner or not recorded' },
+    { id: 'value', col: 7, name: 'Home value (owners)', cats: ['Under $2,000', '$2,000–3,499', '$3,500–4,999', '$5,000–7,499', '$7,500 or more'], colors: RAMP, years: [1930, 1940], na: 'Renter or not recorded' },
+    { id: 'wage', col: 8, name: 'Household wages, 1939', cats: ['None', '$1–499', '$500–999', '$1,000–1,999', '$2,000 or more'], colors: RAMP, years: [1940] },
+    { id: 'lodger', col: 9, name: 'Lodgers or other non-relatives', cats: ['None', 'At least one'], colors: HUES, years: [1930, 1940] }
+  ];
+  const PLACE = ['On a Sanborn address point.', 'Spaced between two address points.', 'Located from the 1930 census file.', 'Estimated between two 1930 addresses.'];
+  const data = {};
+  YEARS.forEach((y, i) => {
+    const f = files[i];
+    const at = f.addresses.map(a => ({ label: a[0], ll: L.latLng(a[1], a[2]), place: a[3], rows: [] }));
+    f.households.forEach(r => at[r[0]].rows.push(r));
+    data[y] = { at, total: f.total, mapped: f.households.length, byLabel: new Map(at.map(a => [a.label, a])) };
+  });
+
+  const layer = L.layerGroup().addTo(map);
+  const off = {};          // variable id -> set of hidden category numbers (-1 = not recorded)
+  let year = null, by = VARS[0];
+  const cats = (v, y) => typeof v.cats === 'function' ? v.cats(y) : v.cats;
+  const color = (v, i) => i < 0 ? GRAY : v.colors[i];
+  const naName = v => v.na || 'Not recorded';
+  const active = y => VARS.filter(v => v.years.includes(y) && off[v.id] && off[v.id].size);
+  const passes = (r, filters) => filters.every(v => !off[v.id].has(r[v.col]));
+  const num = n => n.toLocaleString('en-US');
+  const people = rows => rows.reduce((s, r) => s + r[1], 0);
+
+  // Most common category among an address's households; gray when two or more tie.
+  function lead(rows, v) {
+    const n = new Map();
+    rows.forEach(r => n.set(r[v.col], (n.get(r[v.col]) || 0) + 1));
+    const top = [...n].sort((a, b) => b[1] - a[1]);
+    return top.length > 1 && top[0][1] === top[1][1] ? GRAY : color(v, top[0][0]);
+  }
+
+  function popup(a, y) {
+    const rows = a.rows.filter(r => passes(r, active(y)));
+    const lines = VARS.filter(v => v.years.includes(y)).map(v => {
+      const c = cats(v, y), n = new Map();
+      rows.forEach(r => r[v.col] >= 0 && n.set(r[v.col], (n.get(r[v.col]) || 0) + 1));
+      if (!n.size) return '';
+      const text = [...n].sort((p, q) => p[0] - q[0]).map(([i, k]) => c[i] + (rows.length > 1 ? ' (' + k + ')' : '')).join(', ');
+      return '<tr><th>' + v.name + '</th><td>' + text + '</td></tr>';
+    }).join('');
+    return '<b>' + esc(a.label) + '</b><br>' + y + ' census: ' + num(rows.length) + (rows.length === 1 ? ' household, ' : ' households, ') +
+      num(people(rows)) + ' people' + (rows.length < a.rows.length ? ' (filtered from ' + a.rows.length + ')' : '') +
+      '<table class="pop">' + lines + '</table><small>' + PLACE[a.place] + '</small>';
+  }
+
+  function drawDots() {
+    layer.clearLayers();
+    if (!year) return;
+    const filters = active(year);
+    for (const a of data[year].at) {
+      const rows = a.rows.filter(r => passes(r, filters));
+      if (!rows.length) continue;
+      a.m = L.circleMarker(a.ll, { renderer, radius: Math.min(12, 2.5 + Math.sqrt(people(rows))), color: '#fff', weight: 1,
+        fillColor: lead(rows, by), fillOpacity: .9 }).bindPopup(() => popup(a, year));
+      layer.addLayer(a.m);
+    }
+  }
+
+  // Households at addresses inside the map view.
+  function inView(y) {
+    const v = map.getBounds();
+    return data[y].at.filter(a => v.contains(a.ll)).flatMap(a => a.rows);
+  }
+
+  function stats(y, rows) {
+    const has = id => VARS.find(v => v.id === id).years.includes(y);
+    const share = (col, value) => {
+      const known = rows.filter(r => r[col] >= 0);
+      return known.length ? Math.round(100 * known.filter(r => r[col] === value).length / known.length) + '%' : '–';
+    };
+    const median = (id) => {
+      const v = VARS.find(x => x.id === id), x = rows.map(r => r[v.col]).filter(i => i >= 0).sort((a, b) => a - b);
+      return x.length ? cats(v, y)[x[Math.floor(x.length / 2)]] : '–';
+    };
+    return [
+      ['Households', num(rows.length)],
+      ['People', num(people(rows))],
+      ['People per household', rows.length ? (people(rows) / rows.length).toFixed(1) : '–'],
+      ['Renting', has('ten') ? share(5, 1) : '–'],
+      ['Head born in Mexico', has('bpl') ? share(4, 2) : '–'],
+      ['With lodgers', has('lodger') ? share(9, 1) : '–'],
+      ['Median rent', has('rent') ? median('rent') : '–'],
+      ['Median wages', has('wage') ? median('wage') : '–']
+    ];
+  }
+
+  function panel() {
+    if (!year) return;
+    const all = inView(year), filters = active(year);
+    const shown = all.filter(r => passes(r, filters));
+    // Category bars: counted with every filter except this variable's own, so hidden ones keep a number.
+    const rows = all.filter(r => passes(r, filters.filter(v => v !== by)));
+    const names = cats(by, year), list = names.map((n, i) => [i, n]).concat([[-1, naName(by)]]);
+    const counts = list.map(([i]) => rows.filter(r => r[by.col] === i).length);
+    const top = Math.max(1, ...counts);
+    document.getElementById('cats').innerHTML = list.map(([i, name], k) => i < 0 && !counts[k] ? '' :
+      '<label class="cat"><input type="checkbox" data-i="' + i + '"' + (off[by.id] && off[by.id].has(i) ? '' : ' checked') + '>' +
+      '<i style="background:' + color(by, i) + '"></i><span>' + name + '</span><b>' + num(counts[k]) +
+      ' <small>' + (rows.length ? Math.round(100 * counts[k] / rows.length) : 0) + '%</small></b>' +
+      '<u><em style="width:' + 100 * counts[k] / top + '%;background:' + color(by, i) + '"></em></u></label>').join('');
+    document.getElementById('chips').innerHTML = filters.length ?
+      filters.map(v => '<button data-v="' + v.id + '" title="Remove this filter">' + v.name + ' ✕</button>').join('') : '';
+    document.getElementById('tiles').innerHTML = stats(year, shown).map(([k, v]) => '<div><small>' + k + '</small><b>' + v + '</b></div>').join('');
+    // A year is left out of the comparison when it cannot apply one of the filters.
+    const wanted = VARS.filter(v => off[v.id] && off[v.id].size);
+    const cols = YEARS.map(y => {
+      // Race categories differ in 1920, so a race filter cannot carry across that year.
+      const ok = wanted.every(v => v.years.includes(y) && (v.id !== 'race' || (y === 1920) === (year === 1920)));
+      return ok ? stats(y, inView(y).filter(r => passes(r, wanted))) : null;
+    });
+    document.getElementById('years').innerHTML = '<table class="cmp"><tr><th></th>' + YEARS.map(y => '<th>' + y + '</th>').join('') + '</tr>' +
+      stats(year, []).map(([k], i) => '<tr><th>' + k + '</th>' + cols.map(c => '<td>' + (c ? c[i][1] : '–') + '</td>').join('') + '</tr>').join('') +
+      '</table><p class="note">Each year matches a different share of households to a location, so compare percentages, not counts.</p>';
+    const d = data[year];
+    document.getElementById('coverage').innerHTML = year + ': ' + num(d.mapped) + ' of ' + num(d.total.households) + ' census households (' +
+      Math.round(100 * d.mapped / d.total.households) + '%) are on this map. The rest have no usable address, match no location or fall off the sheets.';
+  }
+
+  const select = document.getElementById('by');
+  function options() {
+    select.innerHTML = VARS.map(v => '<option value="' + v.id + '"' + (v.years.includes(year) ? '' : ' disabled') + '>' + v.name +
+      (v.years.includes(year) ? '' : ' (not in ' + year + ')') + '</option>').join('');
+    select.value = by.id;
+  }
+  const redraw = () => { drawDots(); panel(); };
+  select.onchange = () => { by = VARS.find(v => v.id === select.value); redraw(); };
+  document.getElementById('cats').onchange = e => {
+    const set = off[by.id] || (off[by.id] = new Set()), i = +e.target.dataset.i;
+    e.target.checked ? set.delete(i) : set.add(i);
+    redraw();
+  };
+  document.getElementById('chips').onclick = e => { if (e.target.dataset.v) { delete off[e.target.dataset.v]; redraw(); } };
+  map.on('moveend', panel);
+
+  return {
+    layer,
+    setYear(y) {
+      // 1920 codes race differently, so a race filter does not carry into or out of it.
+      if (y && year && (y === 1920) !== (year === 1920)) delete off.race;
+      year = y;
+      if (y) { if (!by.years.includes(y)) by = VARS[0]; options(); }
+      else document.getElementById('coverage').textContent = '';
+      redraw();
+    },
+    // Census lines for a building-use popup.
+    summary(label) {
+      return YEARS.map(y => {
+        const a = data[y].byLabel.get(label);
+        return '<br><small>' + y + ': ' + (a ? a.rows.length + ' households, ' + people(a.rows) + ' people' : 'no match') + '</small>';
+      }).join('');
+    },
+    search(text, limit) {
+      const y = year || 1930;
+      return data[y].at.filter(a => a.label.toLowerCase().includes(text)).slice(0, Math.max(0, limit)).map(a => ({
+        address: a.label, ll: a.ll, note: y + ' census',
+        m: { openPopup: () => L.popup().setLatLng(a.ll).setContent(popup(a, y)).openOn(map) },
+        show: () => { if (!year) document.querySelector('#modes [data-m="' + y + '"]').click(); }
+      }));
+    }
+  };
+}
