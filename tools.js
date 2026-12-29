@@ -209,6 +209,9 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     // Saved points that have since been published would otherwise be added twice.
     const published = new Set(geo.features.map(f => f.properties.address + '@' + f.geometry.coordinates.join(',')));
     added = added.filter(p => !published.has(p.address + '@' + [p.lng, p.lat].join(',')));
+    estLayer = L.layerGroup().addTo(anc);
+    anc.on('moveend', drawEst);
+    $('showEst').onchange = drawEst;
     mine = L.layerGroup().addTo(anc);
     ghost = L.layerGroup().addTo(anc);
     anc.on('click', e => {
@@ -223,6 +226,57 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
       drawAdded();
     });
     drawAdded();
+    loadEstimates();
+  }
+  // Census households whose position was worked out at build time, not placed by hand (blue dots).
+  // Dragging or saving one turns it into a point of your own, so it is exported with the rest.
+  const addrKey = text => {
+    const m = String(text).replace(/ El Paso, TX$/, '').trim().match(/^(\d+)(\s+1\/2)?\s+(.*)/);
+    if (!m) return String(text).toLowerCase();
+    let w = m[3].toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim().split(/\s+/), dir = '';
+    if (w.length > 1 && /^(n|s|e|w|north|south|east|west)$/.test(w[0])) dir = w.shift()[0];
+    if (w.length > 1 && /^(st|street|ave|av|avenue|blvd|rd|road|dr|drive|pl|place|way|ct|court)$/.test(w[w.length - 1])) w.pop();
+    return m[1] + (m[2] ? 'h' : '') + '|' + dir + '|' + w.join('');
+  };
+  const est = new Map(), shownEst = new Map();
+  let estLayer = null;
+  async function loadEstimates() {
+    for (const year of [1920, 1930, 1940]) {
+      const data = await get('data/census_' + year + '.json', { addresses: [] });
+      data.addresses.forEach(([address, lat, lng, how]) => {
+        if (!how) return;
+        const k = addrKey(address);
+        if (!est.has(k)) est.set(k, { address, lat, lng, years: [] });
+        est.get(k).years.push(year);
+      });
+    }
+    drawEst();
+  }
+  function drawEst() {
+    if (!estLayer) return;
+    const taken = new Set(geo.features.map(f => current(f).address).concat(added.map(p => p.address)).map(addrKey));
+    const on = $('showEst').checked, near = anc.getZoom() >= 18, view = anc.getBounds().pad(.3);
+    for (const [k, p] of est) {
+      const want = on && near && !taken.has(k) && view.contains([p.lat, p.lng]), m = shownEst.get(k);
+      if (!want) { if (m) { estLayer.removeLayer(m); shownEst.delete(k); } continue; }
+      if (!m) shownEst.set(k, estMarker(p).addTo(estLayer));
+    }
+    $('estNote').textContent = !on ? '' : !near ? 'Zoom in to see the blue dots.' : 'Blue dots are already in the census map. Leave the correct ones alone. Drag a wrong one onto its building, or click it to set the use.';
+  }
+  const useOrDwelling = () => $('use').value.trim() || 'Dwelling';
+  function estMarker(p) {
+    const keep = (address, use, at) => { added.push({ address, use, lat: +at.lat.toFixed(7), lng: +at.lng.toFixed(7) }); drawAdded(); };
+    const m = L.marker([p.lat, p.lng], { icon: dot('est'), draggable: true })
+      .bindTooltip(esc(p.address) + ' · estimated, ' + p.years.join(' & '))
+      .on('dragend', e => keep(p.address, useOrDwelling(), e.target.getLatLng()));
+    editor(m, () => ({ address: p.address, use: useOrDwelling() }), c => keep(c.address, c.use, L.latLng(p.lat, p.lng)));
+    // While a block end is being chosen, a click on a blue dot counts as a click on the map.
+    m.on('click', e => {
+      if (mode() === 'block' && ends.length < 2 && $('street').value.trim() && $('from').value && $('to').value) {
+        m.closePopup(); ends.push(e.latlng); drawBlock();
+      }
+    });
+    return m;
   }
   // Block fill: two clicked ends, the numbers between spaced by house number.
   let ghost = null, ends = [], nudged = {};
@@ -293,6 +347,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
       editor(m, () => p, change => { Object.assign(p, change); drawAdded(); });
     });
     $('n').textContent = added.length;
+    drawEst();
     $('added').innerHTML = added.map((p, i) => '<div class="hit"><span class="x" data-i="' + i + '">×</span>' + (i + 1) + '. ' + esc(p.address) + '<br><small>' + esc(p.use) + '</small></div>').join('');
   }
   $('uses').innerHTML = [...new Set(geo.features.map(f => f.properties.use))].filter(Boolean).sort().map(u => '<option value="' + esc(u) + '">').join('');
