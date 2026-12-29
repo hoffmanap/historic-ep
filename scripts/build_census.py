@@ -153,6 +153,188 @@ def occupation(code):
     return -1
 
 
+PLACES = {
+    1: 'Alabama',
+    2: 'Alaska',
+    4: 'Arizona',
+    5: 'Arkansas',
+    6: 'California',
+    8: 'Colorado',
+    9: 'Connecticut',
+    10: 'Delaware',
+    11: 'District of Columbia',
+    12: 'Florida',
+    13: 'Georgia',
+    15: 'Hawaii',
+    16: 'Idaho',
+    17: 'Illinois',
+    18: 'Indiana',
+    19: 'Iowa',
+    20: 'Kansas',
+    21: 'Kentucky',
+    22: 'Louisiana',
+    23: 'Maine',
+    24: 'Maryland',
+    25: 'Massachusetts',
+    26: 'Michigan',
+    27: 'Minnesota',
+    28: 'Mississippi',
+    29: 'Missouri',
+    30: 'Montana',
+    31: 'Nebraska',
+    32: 'Nevada',
+    33: 'New Hampshire',
+    34: 'New Jersey',
+    35: 'New Mexico',
+    36: 'New York',
+    37: 'North Carolina',
+    38: 'North Dakota',
+    39: 'Ohio',
+    40: 'Oklahoma',
+    41: 'Oregon',
+    42: 'Pennsylvania',
+    44: 'Rhode Island',
+    45: 'South Carolina',
+    46: 'South Dakota',
+    47: 'Tennessee',
+    48: 'Texas',
+    49: 'Utah',
+    50: 'Vermont',
+    51: 'Virginia',
+    53: 'Washington',
+    54: 'West Virginia',
+    55: 'Wisconsin',
+    56: 'Wyoming',
+    90: 'Native American',
+    99: 'United States (unspecified)',
+    100: 'American Samoa',
+    105: 'Guam',
+    110: 'Puerto Rico',
+    115: 'U.S. Virgin Islands',
+    120: 'Other US Possessions',
+    150: 'Canada',
+    155: 'St. Pierre and Miquelon',
+    160: 'Atlantic Islands',
+    199: 'North America (unspecified)',
+    200: 'Mexico',
+    210: 'Central America',
+    250: 'Cuba',
+    260: 'West Indies',
+    299: 'Americas, n.s.',
+    300: 'SOUTH AMERICA',
+    400: 'Denmark',
+    401: 'Finland',
+    402: 'Iceland',
+    403: 'Lapland, n.s.',
+    404: 'Norway',
+    405: 'Sweden',
+    410: 'England',
+    411: 'Scotland',
+    412: 'Wales',
+    413: 'United Kingdom (unspecified)',
+    414: 'Ireland',
+    419: 'Northern Europe (unspecified)',
+    420: 'Belgium',
+    421: 'France',
+    422: 'Liechtenstein',
+    423: 'Luxembourg',
+    424: 'Monaco',
+    425: 'Netherlands',
+    426: 'Switzerland',
+    429: 'Western Europe (unspecified)',
+    430: 'Albania',
+    431: 'Andorra',
+    432: 'Gibraltar',
+    433: 'Greece',
+    434: 'Italy',
+    435: 'Malta',
+    436: 'Portugal',
+    437: 'San Marino',
+    438: 'Spain',
+    439: 'Vatican City',
+    440: 'Southern Europe (unspecified)',
+    450: 'Austria',
+    451: 'Bulgaria',
+    452: 'Czechoslovakia',
+    453: 'Germany',
+    454: 'Hungary',
+    455: 'Poland',
+    456: 'Romania',
+    457: 'Yugoslavia',
+    458: 'Central Europe (unspecified)',
+    459: 'Eastern Europe (unspecified)',
+    460: 'Estonia',
+    461: 'Latvia',
+    462: 'Lithuania',
+    463: 'Baltic States (unspecified)',
+    465: 'Other USSR/Russia',
+    499: 'Europe (unspecified)',
+    500: 'China',
+    501: 'Japan',
+    502: 'Korea',
+    509: 'East Asia (unspecified)',
+    510: 'Brunei',
+    511: 'Cambodia (Kampuchea)',
+    512: 'Indonesia',
+    513: 'Laos',
+    514: 'Malaysia',
+    515: 'Philippines',
+    516: 'Singapore',
+    517: 'Thailand',
+    518: 'Vietnam',
+    519: 'Southeast Asia (unspecified)',
+    520: 'Afghanistan',
+    521: 'India',
+    522: 'Iran',
+    523: 'Maldives',
+    524: 'Nepal',
+    530: 'Bahrain',
+    531: 'Cyprus',
+    532: 'Iraq',
+    533: 'Iraq/Saudi Arabia',
+    534: 'Israel/Palestine',
+    535: 'Jordan',
+    536: 'Kuwait',
+    537: 'Lebanon',
+    538: 'Oman',
+    539: 'Qatar',
+    540: 'Saudi Arabia',
+    541: 'Syria',
+    542: 'Turkey',
+    543: 'United Arab Emirates',
+    544: 'Yemen Arab Republic (North)',
+    545: 'Yemen, PDR (South)',
+    546: 'Persian Gulf States, n.s.',
+    547: 'Middle East (unspecified)',
+    548: 'Southwest Asia, nec/ns',
+    549: 'Asia Minor (unspecified)',
+    550: 'South Asia, nec',
+    599: 'Asia, nec/ns',
+    600: 'AFRICA',
+    700: 'Australia and New Zealand',
+    710: 'Pacific Islands',
+    800: 'Antarctica (unspecified)/nec',
+    900: 'Abroad (unknown) or at sea',
+    950: 'Other',
+}
+
+
+def community(h):
+    """Head of household, from race, birthplace and Hispanic origin (1930 and 1940)."""
+    abroad = 100 <= h.bpl < 997
+    if h.race == 2:
+        return 3                      # African American
+    if h.race == 4 or h.bpl == 500:
+        return 4                      # Chinese
+    if h.bpl == 200:
+        return 0                      # born in Mexico
+    if 1 <= h.hispan <= 4 and not abroad:
+        return 1                      # Mexican American and other U.S.-born Hispanic
+    if abroad:
+        return 5                      # other immigrant
+    return 2 if h.race == 1 else 6    # U.S.-born white (Anglo), or other
+
+
 def households(d, year):
     """One row per household: address, size and category codes (-1 = not recorded)."""
     rows = []
@@ -169,8 +351,8 @@ def households(d, year):
             if pd.notna(h.hispan):
                 if year == 1940 and pd.notna(h.occ):
                     occ = occupation(int(h.occ))
-                race = 2 if h.race == 2 else 0 if 1 <= h.hispan <= 4 else 1 if h.race == 1 else 3
-                bpl = 0 if h.bpl == 48 else 1 if h.bpl < 100 else 2 if h.bpl == 200 else 3 if h.bpl < 950 else -1
+                race = community(h)
+                bpl = int(h.bpl) if h.bpl < 997 else -1
                 ten = {1: 0, 2: 1}.get(h.ownershp, -1)
                 r = h.rent30 if year == 1930 else h.rent
                 if ten == 1 and 0 < r < 9998:
@@ -262,7 +444,8 @@ def main(repo, f1920, f1930, f1940, ipums):
                 addresses.append([label, round(float(lat), 6), round(float(lon), 6), place])
             out.append([index[label]] + row)
         total = {'households': len(rows), 'people': int(len(d))}
-        json.dump({'total': total, 'addresses': addresses, 'households': out},
+        used = {r[4] for r in out}
+        json.dump({'total': total, 'places': {k: v for k, v in PLACES.items() if k in used} if year != 1920 else {}, 'addresses': addresses, 'households': out},
                   open(repo + '/data/census_%d.json' % year, 'w'), separators=(',', ':'))
         by_place = np.bincount([addresses[r[0]][3] for r in out], minlength=4)
         print(year, 'mapped', len(out), 'of', len(rows), 'households;', sum(r[1] for r in out), 'of', len(d),

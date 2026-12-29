@@ -15,10 +15,12 @@ function census(map, renderer, files) {
   };
   const YEARS = [1920, 1930, 1940];
   const VARS = [
+    { id: 'race', col: 3, name: 'Community of head', years: YEARS,
+      cats: y => y === 1920 ? ['White (includes Mexican-origin)', 'Black', 'Other'] : ['Mexican-born', 'Mexican American (U.S.-born)', 'Anglo (U.S.-born white)', 'African American', 'Chinese', 'Other immigrant', 'Other U.S.-born'],
+      color: (i, y) => (y === 1920 ? ['#257de0', '#6a4ce2', '#5f594f'] : ['#f47230', '#f2a600', '#257de0', '#6a4ce2', '#ec4647', '#00b894', '#5f594f'])[i] },
+    { id: 'bpl', col: 4, name: 'Birthplace of head (state or country)', years: [1930, 1940], cats: y => data[y].places,
+      color: i => i === 48 ? '#257de0' : i === 200 ? '#f47230' : i === 500 ? '#ec4647' : i < 100 ? '#f2a600' : '#00b894' },
     { id: 'size', col: 2, name: 'Household size', cats: ['1 person', '2–3', '4–5', '6–8', '9 or more'], colors: RAMP, years: YEARS },
-    { id: 'race', col: 3, name: 'Race / ethnicity of head', colors: HUES, years: YEARS,
-      cats: y => y === 1920 ? ['White (includes Mexican-origin)', 'Black', 'Other'] : ['Hispanic', 'White, not Hispanic', 'Black', 'Asian or other'] },
-    { id: 'bpl', col: 4, name: 'Birthplace of head', cats: ['Texas', 'Other U.S.', 'Mexico', 'Other country'], colors: HUES, years: [1930, 1940] },
     { id: 'ten', col: 5, name: 'Own or rent', cats: ['Owns', 'Rents'], colors: HUES, years: [1930, 1940] },
     { id: 'rent', col: 6, name: 'Monthly rent (renters)', cats: ['Under $10', '$10–19', '$20–29', '$30–49', '$50 or more'], colors: RAMP, years: [1930, 1940], na: 'Owner or not recorded' },
     { id: 'value', col: 7, name: 'Home value (owners)', cats: ['Under $2,000', '$2,000–3,499', '$3,500–4,999', '$5,000–7,499', '$7,500 or more'], colors: RAMP, years: [1930, 1940], na: 'Renter or not recorded' },
@@ -33,14 +35,14 @@ function census(map, renderer, files) {
     const f = files[i];
     const at = f.addresses.map(a => ({ label: a[0], ll: L.latLng(a[1], a[2]), place: a[3], rows: [] }));
     f.households.forEach(r => at[r[0]].rows.push(r));
-    data[y] = { at, total: f.total, mapped: f.households.length, byLabel: new Map(at.map(a => [a.label, a])) };
+    data[y] = { at, places: f.places, total: f.total, mapped: f.households.length, byLabel: new Map(at.map(a => [a.label, a])) };
   });
 
   const layer = L.layerGroup().addTo(map);
   const off = {};          // variable id -> set of hidden category numbers (-1 = not recorded)
   let year = null, by = VARS[0];
   const cats = (v, y) => typeof v.cats === 'function' ? v.cats(y) : v.cats;
-  const color = (v, i) => i < 0 ? GRAY : v.colors[i];
+  const color = (v, i, y) => i < 0 ? GRAY : v.color ? v.color(i, y) : v.colors[i];
   const naName = v => v.na || 'Not recorded';
   const active = y => VARS.filter(v => v.years.includes(y) && off[v.id] && off[v.id].size);
   const passes = (r, filters) => filters.every(v => !off[v.id].has(r[v.col]));
@@ -57,11 +59,11 @@ function census(map, renderer, files) {
   const people = rows => rows.reduce((s, r) => s + r[1], 0);
 
   // Most common category among an address's households; gray when two or more tie.
-  function lead(rows, v) {
+  function lead(rows, v, y) {
     const n = new Map();
     rows.forEach(r => n.set(r[v.col], (n.get(r[v.col]) || 0) + 1));
     const top = [...n].sort((a, b) => b[1] - a[1]);
-    return top.length > 1 && top[0][1] === top[1][1] ? GRAY : color(v, top[0][0]);
+    return top.length > 1 && top[0][1] === top[1][1] ? GRAY : color(v, top[0][0], y);
   }
 
   function popup(a, y) {
@@ -86,7 +88,7 @@ function census(map, renderer, files) {
       const rows = a.rows.filter(r => passes(r, filters));
       if (!rows.length) continue;
       a.m = L.circleMarker(a.ll, { renderer, radius: Math.min(12, 2.5 + Math.sqrt(people(rows))), color: '#fff', weight: 1,
-        fillColor: lead(rows, by), fillOpacity: .9 }).bindPopup(() => popup(a, year));
+        fillColor: lead(rows, by, year), fillOpacity: .9 }).bindPopup(() => popup(a, year));
       layer.addLayer(a.m);
     }
   }
@@ -101,7 +103,9 @@ function census(map, renderer, files) {
     const has = id => VARS.find(v => v.id === id).years.includes(y);
     const share = (col, value) => {
       const known = rows.filter(r => r[col] >= 0);
-      return known.length ? Math.round(100 * known.filter(r => r[col] === value).length / known.length) + '%' : '–';
+      if (!known.length) return '–';
+      const p = 100 * known.filter(r => r[col] === value).length / known.length;
+      return (p > 0 && p < 1 ? p.toFixed(1) : Math.round(p)) + '%';
     };
     const median = (id) => {
       const v = VARS.find(x => x.id === id), x = rows.map(r => r[v.col]).filter(i => i >= 0).sort((a, b) => a - b);
@@ -112,7 +116,8 @@ function census(map, renderer, files) {
       ['People', num(people(rows))],
       ['People per household', rows.length ? (people(rows) / rows.length).toFixed(1) : '–'],
       ['Renting', has('ten') ? share(5, 1) : '–'],
-      ['Head born in Mexico', has('bpl') ? share(4, 2) : '–'],
+      ...[['Mexican-born heads', 0], ['Mexican American heads', 1], ['Anglo heads', 2], ['African American heads', 3], ['Chinese heads', 4]]
+        .map(([k, i]) => [k, y === 1920 ? '–' : share(3, i)]),
       ['With lodgers', has('lodger') ? share(9, 1) : '–'],
       ['Median rent', has('rent') ? median('rent') : '–'],
       ['Median wages', has('wage') ? median('wage') : '–']
@@ -125,14 +130,18 @@ function census(map, renderer, files) {
     const shown = all.filter(r => passes(r, filters));
     // Category bars: counted with every filter except this variable's own, so hidden ones keep a number.
     const rows = all.filter(r => passes(r, filters.filter(v => v !== by)));
-    const names = cats(by, year), list = names.map((n, i) => [i, n]).concat([[-1, naName(by)]]);
-    const counts = list.map(([i]) => rows.filter(r => r[by.col] === i).length);
+    const tally = new Map();
+    rows.forEach(r => tally.set(r[by.col], (tally.get(r[by.col]) || 0) + 1));
+    let list = Object.entries(cats(by, year)).map(([i, n]) => [+i, n]);
+    if (by.id === 'bpl') list.sort((a, b) => (tally.get(b[0]) || 0) - (tally.get(a[0]) || 0) || a[1].localeCompare(b[1]));
+    list.push([-1, naName(by)]);
+    const counts = list.map(([i]) => tally.get(i) || 0);
     const top = Math.max(1, ...counts);
-    document.getElementById('cats').innerHTML = list.map(([i, name], k) => i < 0 && !counts[k] ? '' :
+    document.getElementById('cats').innerHTML = list.map(([i, name], k) => !counts[k] && (i < 0 || (by.id === 'bpl' && !(off.bpl && off.bpl.has(i)))) ? '' :
       '<label class="cat"><input type="checkbox" data-i="' + i + '"' + (off[by.id] && off[by.id].has(i) ? '' : ' checked') + '>' +
-      '<i style="background:' + color(by, i) + '"></i><span>' + (i < 0 ? name : label(by, year, i)) + '</span><b>' + num(counts[k]) +
+      '<i style="background:' + color(by, i, year) + '"></i><span>' + (i < 0 ? name : label(by, year, i)) + '</span><b>' + num(counts[k]) +
       ' <small>' + (rows.length ? Math.round(100 * counts[k] / rows.length) : 0) + '%</small></b>' +
-      '<u><em style="width:' + 100 * counts[k] / top + '%;background:' + color(by, i) + '"></em></u></label>').join('');
+      '<u><em style="width:' + 100 * counts[k] / top + '%;background:' + color(by, i, year) + '"></em></u><button type="button" data-only="' + i + '">only</button></label>').join('');
     document.getElementById('chips').innerHTML = filters.length ?
       filters.map(v => '<button data-v="' + v.id + '" title="Remove this filter">' + v.name + ' ✕</button>').join('') : '';
     document.getElementById('tiles').innerHTML = stats(year, shown).map(([k, v]) => '<div><small>' + k + '</small><b>' + v + '</b></div>').join('');
@@ -165,6 +174,17 @@ function census(map, renderer, files) {
     redraw();
   };
   document.getElementById('chips').onclick = e => { if (e.target.dataset.v) { delete off[e.target.dataset.v]; redraw(); } };
+  // "only" hides every other category of the current variable, in every year.
+  document.getElementById('cats').onclick = e => {
+    const keep = e.target.dataset.only;
+    if (keep === undefined) return;
+    e.preventDefault();
+    const all = new Set([-1]);
+    YEARS.filter(y => by.years.includes(y)).forEach(y => Object.keys(cats(by, y)).forEach(i => all.add(+i)));
+    all.delete(+keep);
+    off[by.id] = all;
+    redraw();
+  };
   map.on('moveend', panel);
 
   return {
