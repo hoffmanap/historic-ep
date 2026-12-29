@@ -13,6 +13,7 @@ Each address is located by the first of:
   3  spacing by house number between two 1930 addresses
 Run again after adding sheets or points.
 """
+import collections
 import json, math, re, sys
 import numpy as np, pandas as pd
 from PIL import Image
@@ -364,7 +365,13 @@ def households(d, year):
                     w = g.incwage[g.incwage < 999998]
                     if len(w):
                         wage = 0 if w.sum() == 0 else 1 + band(w.sum(), [500, 1000, 2000])
-        rows.append((addr, [n, size, race, bpl, ten, rent, value, wage, lodger, occ]))
+        # Everyone in the household by community, as flat [code, people, code, people, ...].
+        if year == 1920:
+            codes = [{'1': 0, '2': 1, '3': 2}.get(x) for x in g.B_race]
+        else:
+            codes = [community(p) if pd.notna(p.hispan) else None for p in g.itertuples()]
+        residents = [v for code, k in sorted(collections.Counter(c for c in codes if c is not None).items()) for v in (code, k)]
+        rows.append((addr, [n, size, race, bpl, ten, rent, value, wage, lodger, occ, residents]))
     return rows
 
 

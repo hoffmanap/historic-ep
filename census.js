@@ -1,6 +1,6 @@
 // Census view of the atlas: year switch, color-by, category filters and summary figures.
 // data/census_<year>.json: addresses [label, lat, lon, placement]; households
-// [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers, occupation], -1 = not recorded.
+// [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers, occupation, residents], -1 = not recorded.
 function census(map, renderer, files) {
   const RAMP = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#0d366b'];
   const HUES = ['#2a78d6', '#eda100', '#1baf7a', '#4a3aa7'];
@@ -18,6 +18,8 @@ function census(map, renderer, files) {
     { id: 'race', col: 3, name: 'Community of head', years: YEARS,
       cats: y => y === 1920 ? ['White (includes Mexican-origin)', 'Black', 'Other'] : ['Mexican-born', 'Mexican American (U.S.-born)', 'Anglo (U.S.-born white)', 'African American', 'Chinese', 'Other immigrant', 'Other U.S.-born'],
       color: (i, y) => (y === 1920 ? ['#257de0', '#6a4ce2', '#5f594f'] : ['#f47230', '#f2a600', '#257de0', '#6a4ce2', '#ec4647', '#00b894', '#5f594f'])[i] },
+    { id: 'res', col: 11, multi: true, name: 'Community of residents (everyone)', years: YEARS,
+      cats: y => VARS[0].cats(y), color: (i, y) => VARS[0].color(i, y) },
     { id: 'bpl', col: 4, name: 'Birthplace of head (state or country)', years: [1930, 1940], cats: y => data[y].places,
       color: i => i === 48 ? '#257de0' : i === 200 ? '#f47230' : i === 500 ? '#ec4647' : i < 100 ? '#f2a600' : '#00b894' },
     { id: 'size', col: 2, name: 'Household size', cats: ['1 person', '2–3', '4–5', '6–8', '9 or more'], colors: RAMP, years: YEARS },
@@ -45,7 +47,20 @@ function census(map, renderer, files) {
   const color = (v, i, y) => i < 0 ? GRAY : v.color ? v.color(i, y) : v.colors[i];
   const naName = v => v.na || 'Not recorded';
   const active = y => VARS.filter(v => v.years.includes(y) && off[v.id] && off[v.id].size);
-  const passes = (r, filters) => filters.every(v => !off[v.id].has(r[v.col]));
+  const passes = (r, filters) => filters.every(v => v.multi ? residents(r, v).length > 0 : !off[v.id].has(r[v.col]));
+  // [community, people] pairs of a household, leaving out communities that are filtered off.
+  const residents = (r, v) => {
+    const out = [];
+    for (let i = 0; i < r[v.col].length; i += 2) if (!(off.res && off.res.has(r[v.col][i]))) out.push([r[v.col][i], r[v.col][i + 1]]);
+    return out;
+  };
+  const RES = () => VARS.find(v => v.id === 'res');
+  // People by community across households.
+  const byCommunity = rows => {
+    const n = new Map();
+    rows.forEach(r => residents(r, RES()).forEach(([i, k]) => n.set(i, (n.get(i) || 0) + k)));
+    return n;
+  };
   const num = n => n.toLocaleString('en-US');
   // "about $190–390 today" for a money band, or '' when the variable is not money.
   function today(v, y, i) {
@@ -56,12 +71,12 @@ function census(map, renderer, files) {
     return range + ' in 2025 dollars';
   }
   const label = (v, y, i) => cats(v, y)[i] + (today(v, y, i) ? '<small class="now">' + today(v, y, i) + '</small>' : '');
-  const people = rows => rows.reduce((s, r) => s + r[1], 0);
+  const people = rows => rows.reduce((s, r) => s + (off.res && off.res.size ? residents(r, RES()).reduce((t, p) => t + p[1], 0) : r[1]), 0);
 
   // Most common category among an address's households; gray when two or more tie.
   function lead(rows, v, y) {
-    const n = new Map();
-    rows.forEach(r => n.set(r[v.col], (n.get(r[v.col]) || 0) + 1));
+    const n = v.multi ? byCommunity(rows) : new Map();
+    if (!v.multi) rows.forEach(r => n.set(r[v.col], (n.get(r[v.col]) || 0) + 1));
     const top = [...n].sort((a, b) => b[1] - a[1]);
     return top.length > 1 && top[0][1] === top[1][1] ? GRAY : color(v, top[0][0], y);
   }
@@ -69,10 +84,10 @@ function census(map, renderer, files) {
   function popup(a, y) {
     const rows = a.rows.filter(r => passes(r, active(y)));
     const lines = VARS.filter(v => v.years.includes(y)).map(v => {
-      const n = new Map();
-      rows.forEach(r => r[v.col] >= 0 && n.set(r[v.col], (n.get(r[v.col]) || 0) + 1));
+      const n = v.multi ? byCommunity(rows) : new Map();
+      if (!v.multi) rows.forEach(r => r[v.col] >= 0 && n.set(r[v.col], (n.get(r[v.col]) || 0) + 1));
       if (!n.size) return '';
-      const text = [...n].sort((p, q) => p[0] - q[0]).map(([i, k]) => label(v, y, i) + (rows.length > 1 ? ' (' + k + ')' : '')).join('<br>');
+      const text = [...n].sort((p, q) => p[0] - q[0]).map(([i, k]) => label(v, y, i) + (rows.length > 1 || v.multi ? ' (' + k + ')' : '')).join('<br>');
       return '<tr><th>' + v.name + '</th><td>' + text + '</td></tr>';
     }).join('');
     return '<b>' + esc(a.label) + '</b><br>' + y + ' census: ' + num(rows.length) + (rows.length === 1 ? ' household, ' : ' households, ') +
@@ -116,8 +131,11 @@ function census(map, renderer, files) {
       ['People', num(people(rows))],
       ['People per household', rows.length ? (people(rows) / rows.length).toFixed(1) : '–'],
       ['Renting', has('ten') ? share(5, 1) : '–'],
-      ...[['Mexican-born heads', 0], ['Mexican American heads', 1], ['Anglo heads', 2], ['African American heads', 3], ['Chinese heads', 4]]
-        .map(([k, i]) => [k, y === 1920 ? '–' : share(3, i)]),
+      ...[['Mexican-born', 0], ['Mexican American', 1], ['Anglo', 2], ['African American', 3], ['Chinese', 4]].map(([k, i]) => {
+        if (by.id !== 'res') return [k + ' heads', y === 1920 ? '–' : share(3, i)];
+        const n = byCommunity(rows), all = [...n.values()].reduce((s, x) => s + x, 0);
+        return [k + ' residents', y === 1920 || !all ? '–' : num(n.get(i) || 0)];
+      }),
       ['With lodgers', has('lodger') ? share(9, 1) : '–'],
       ['Median rent', has('rent') ? median('rent') : '–'],
       ['Median wages', has('wage') ? median('wage') : '–']
@@ -130,17 +148,20 @@ function census(map, renderer, files) {
     const shown = all.filter(r => passes(r, filters));
     // Category bars: counted with every filter except this variable's own, so hidden ones keep a number.
     const rows = all.filter(r => passes(r, filters.filter(v => v !== by)));
+    // Every community stays listed with its own count, so the hidden ones are counted without the resident filter.
     const tally = new Map();
-    rows.forEach(r => tally.set(r[by.col], (tally.get(r[by.col]) || 0) + 1));
+    if (by.multi) rows.forEach(r => { for (let i = 0; i < r[11].length; i += 2) tally.set(r[11][i], (tally.get(r[11][i]) || 0) + r[11][i + 1]); });
+    else rows.forEach(r => tally.set(r[by.col], (tally.get(r[by.col]) || 0) + 1));
+    const base = by.multi ? [...tally.values()].reduce((s, x) => s + x, 0) : rows.length;
     let list = Object.entries(cats(by, year)).map(([i, n]) => [+i, n]);
     if (by.id === 'bpl') list.sort((a, b) => (tally.get(b[0]) || 0) - (tally.get(a[0]) || 0) || a[1].localeCompare(b[1]));
-    list.push([-1, naName(by)]);
+    if (!by.multi) list.push([-1, naName(by)]);
     const counts = list.map(([i]) => tally.get(i) || 0);
     const top = Math.max(1, ...counts);
     document.getElementById('cats').innerHTML = list.map(([i, name], k) => !counts[k] && (i < 0 || (by.id === 'bpl' && !(off.bpl && off.bpl.has(i)))) ? '' :
       '<label class="cat"><input type="checkbox" data-i="' + i + '"' + (off[by.id] && off[by.id].has(i) ? '' : ' checked') + '>' +
       '<i style="background:' + color(by, i, year) + '"></i><span>' + (i < 0 ? name : label(by, year, i)) + '</span><b>' + num(counts[k]) +
-      ' <small>' + (rows.length ? Math.round(100 * counts[k] / rows.length) : 0) + '%</small></b>' +
+      ' <small>' + (base ? Math.round(100 * counts[k] / base) : 0) + '%</small></b>' +
       '<u><em style="width:' + 100 * counts[k] / top + '%;background:' + color(by, i, year) + '"></em></u><button type="button" data-only="' + i + '">only</button></label>').join('');
     document.getElementById('chips').innerHTML = filters.length ?
       filters.map(v => '<button data-v="' + v.id + '" title="Remove this filter">' + v.name + ' ✕</button>').join('') : '';
@@ -149,7 +170,7 @@ function census(map, renderer, files) {
     const wanted = VARS.filter(v => off[v.id] && off[v.id].size);
     const cols = YEARS.map(y => {
       // Race categories differ in 1920, so a race filter cannot carry across that year.
-      const ok = wanted.every(v => v.years.includes(y) && (v.id !== 'race' || (y === 1920) === (year === 1920)));
+      const ok = wanted.every(v => v.years.includes(y) && (!['race', 'res'].includes(v.id) || (y === 1920) === (year === 1920)));
       return ok ? stats(y, inView(y).filter(r => passes(r, wanted))) : null;
     });
     document.getElementById('years').innerHTML = '<table class="cmp"><tr><th></th>' + YEARS.map(y => '<th>' + y + '</th>').join('') + '</tr>' +
@@ -191,7 +212,7 @@ function census(map, renderer, files) {
     layer,
     setYear(y) {
       // 1920 codes race differently, so a race filter does not carry into or out of it.
-      if (y && year && (y === 1920) !== (year === 1920)) delete off.race;
+      if (y && year && (y === 1920) !== (year === 1920)) { delete off.race; delete off.res; }
       year = y;
       if (y) { if (!by.years.includes(y)) by = VARS[0]; options(); }
       else document.getElementById('coverage').textContent = '';
