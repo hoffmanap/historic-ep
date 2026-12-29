@@ -40,6 +40,8 @@ label.cat em{display:block;height:100%;border-radius:0 3px 3px 0}
 #tiles div{border:1px solid var(--line);border-radius:6px;padding:5px 8px;background:#fff}
 #tiles small{display:block;color:var(--soft);font-size:11px}
 #tiles b{font-size:16px}
+.now{display:block;font-size:11px;font-weight:400;color:var(--soft);line-height:1.25}
+#tiles b .now,table.cmp .now{font-size:10px}
 table.cmp,table.pop{width:100%;border-collapse:collapse;font-size:12px}
 table.cmp td,table.cmp th{border-bottom:1px solid var(--line);padding:3px 2px;text-align:right;font-variant-numeric:tabular-nums}
 table.cmp th:first-child,table.pop th{text-align:left;font-weight:400;color:var(--soft)}

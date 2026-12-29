@@ -132,12 +132,25 @@ def band(value, edges):
 def read_ipums(path):
     spec = {'year': (1, 4), 'ownershp': (65, 65), 'rent': (68, 71), 'rent30': (72, 75), 'valueh': (76, 82),
             'relate': (97, 98), 'race': (103, 103), 'hispan': (107, 107), 'bpl': (111, 113),
+            'occ': (119, 122),
             'incwage': (123, 128), 'histid': (131, 166)}
     d = pd.read_fwf(path, compression='gzip', header=None, names=list(spec), dtype={'histid': str},
                     colspecs=[(a - 1, b) for a, b in spec.values()])
     d = d[d.year.isin([1930, 1940])].copy()
     d['histid'] = d.histid.str.upper()
     return d.drop(columns='year').set_index('histid')
+
+
+def occupation(code):
+    """Major group of a 1940 census occupation code (IPUMS OCC; usa.ipums.org/usa/volii/occ1940.shtml)."""
+    if code >= 995:
+        return 6                      # none reported or not classifiable
+    if code in (98, 99) or code >= 844:
+        return 5                      # farm and other laborers
+    for group, top in enumerate((156, 298, 398, 496, 798)):
+        if code <= top:
+            return group
+    return -1
 
 
 def households(d, year):
@@ -149,11 +162,13 @@ def households(d, year):
         addr = census_address(h)
         n = len(g)
         size = band(n, [2, 4, 6, 9])
-        race = bpl = ten = rent = value = wage = lodger = -1
+        race = bpl = ten = rent = value = wage = lodger = occ = -1
         if year == 1920:
             race = {'1': 0, '2': 1, '3': 2}.get(h.B_race, -1)
         else:
             if pd.notna(h.hispan):
+                if year == 1940 and pd.notna(h.occ):
+                    occ = occupation(int(h.occ))
                 race = 2 if h.race == 2 else 0 if 1 <= h.hispan <= 4 else 1 if h.race == 1 else 3
                 bpl = 0 if h.bpl == 48 else 1 if h.bpl < 100 else 2 if h.bpl == 200 else 3 if h.bpl < 950 else -1
                 ten = {1: 0, 2: 1}.get(h.ownershp, -1)
@@ -167,7 +182,7 @@ def households(d, year):
                     w = g.incwage[g.incwage < 999998]
                     if len(w):
                         wage = 0 if w.sum() == 0 else 1 + band(w.sum(), [500, 1000, 2000])
-        rows.append((addr, [n, size, race, bpl, ten, rent, value, wage, lodger]))
+        rows.append((addr, [n, size, race, bpl, ten, rent, value, wage, lodger, occ]))
     return rows
 
 

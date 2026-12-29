@@ -1,10 +1,18 @@
 // Census view of the atlas: year switch, color-by, category filters and summary figures.
 // data/census_<year>.json: addresses [label, lat, lon, placement]; households
-// [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers], -1 = not recorded.
+// [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers, occupation], -1 = not recorded.
 function census(map, renderer, files) {
   const RAMP = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#0d366b'];
   const HUES = ['#2a78d6', '#eda100', '#1baf7a', '#4a3aa7'];
+  const OCC_HUES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#6a4ce2', '#5f594f'];
   const GRAY = '#9a958a';
+  // Consumer Price Index (CPI-U, BLS): 2025 annual average, and the year each dollar figure refers to.
+  const CPI_NOW = 321.9;
+  const MONEY = {
+    rent: { edges: [10, 20, 30, 50], round: 10, cpi: { 1930: 16.7, 1940: 14.0 } },
+    value: { edges: [2000, 3500, 5000, 7500], round: 1000, cpi: { 1930: 16.7, 1940: 14.0 } },
+    wage: { edges: [500, 1000, 2000], round: 100, cpi: { 1940: 13.9 }, none: 1 }   // wages were earned in 1939
+  };
   const YEARS = [1920, 1930, 1940];
   const VARS = [
     { id: 'size', col: 2, name: 'Household size', cats: ['1 person', '2–3', '4–5', '6–8', '9 or more'], colors: RAMP, years: YEARS },
@@ -15,6 +23,8 @@ function census(map, renderer, files) {
     { id: 'rent', col: 6, name: 'Monthly rent (renters)', cats: ['Under $10', '$10–19', '$20–29', '$30–49', '$50 or more'], colors: RAMP, years: [1930, 1940], na: 'Owner or not recorded' },
     { id: 'value', col: 7, name: 'Home value (owners)', cats: ['Under $2,000', '$2,000–3,499', '$3,500–4,999', '$5,000–7,499', '$7,500 or more'], colors: RAMP, years: [1930, 1940], na: 'Renter or not recorded' },
     { id: 'wage', col: 8, name: 'Household wages, 1939', cats: ['None', '$1–499', '$500–999', '$1,000–1,999', '$2,000 or more'], colors: RAMP, years: [1940] },
+    { id: 'occ', col: 10, name: 'Occupation of head', colors: OCC_HUES, years: [1940],
+      cats: ['Professional & managerial', 'Clerical & sales', 'Skilled trades', 'Factory & transport operatives', 'Domestic & other service', 'Farm & other laborers', 'None reported or unclear'] },
     { id: 'lodger', col: 9, name: 'Lodgers or other non-relatives', cats: ['None', 'At least one'], colors: HUES, years: [1930, 1940] }
   ];
   const PLACE = ['On a Sanborn address point.', 'Spaced between two address points.', 'Located from the 1930 census file.', 'Estimated between two 1930 addresses.'];
@@ -35,6 +45,15 @@ function census(map, renderer, files) {
   const active = y => VARS.filter(v => v.years.includes(y) && off[v.id] && off[v.id].size);
   const passes = (r, filters) => filters.every(v => !off[v.id].has(r[v.col]));
   const num = n => n.toLocaleString('en-US');
+  // "about $190–390 today" for a money band, or '' when the variable is not money.
+  function today(v, y, i) {
+    const m = MONEY[v.id];
+    if (!m || i < (m.none || 0)) return '';
+    const k = i - (m.none || 0), x = d => '$' + num(Math.round(d * CPI_NOW / m.cpi[y] / m.round) * m.round);
+    const range = k === 0 ? 'under ' + x(m.edges[0]) : k === m.edges.length ? x(m.edges[k - 1]) + ' or more' : x(m.edges[k - 1]) + '–' + x(m.edges[k]).slice(1);
+    return range + ' in 2025 dollars';
+  }
+  const label = (v, y, i) => cats(v, y)[i] + (today(v, y, i) ? '<small class="now">' + today(v, y, i) + '</small>' : '');
   const people = rows => rows.reduce((s, r) => s + r[1], 0);
 
   // Most common category among an address's households; gray when two or more tie.
@@ -48,10 +67,10 @@ function census(map, renderer, files) {
   function popup(a, y) {
     const rows = a.rows.filter(r => passes(r, active(y)));
     const lines = VARS.filter(v => v.years.includes(y)).map(v => {
-      const c = cats(v, y), n = new Map();
+      const n = new Map();
       rows.forEach(r => r[v.col] >= 0 && n.set(r[v.col], (n.get(r[v.col]) || 0) + 1));
       if (!n.size) return '';
-      const text = [...n].sort((p, q) => p[0] - q[0]).map(([i, k]) => c[i] + (rows.length > 1 ? ' (' + k + ')' : '')).join(', ');
+      const text = [...n].sort((p, q) => p[0] - q[0]).map(([i, k]) => label(v, y, i) + (rows.length > 1 ? ' (' + k + ')' : '')).join('<br>');
       return '<tr><th>' + v.name + '</th><td>' + text + '</td></tr>';
     }).join('');
     return '<b>' + esc(a.label) + '</b><br>' + y + ' census: ' + num(rows.length) + (rows.length === 1 ? ' household, ' : ' households, ') +
@@ -86,7 +105,7 @@ function census(map, renderer, files) {
     };
     const median = (id) => {
       const v = VARS.find(x => x.id === id), x = rows.map(r => r[v.col]).filter(i => i >= 0).sort((a, b) => a - b);
-      return x.length ? cats(v, y)[x[Math.floor(x.length / 2)]] : '–';
+      return x.length ? label(v, y, x[Math.floor(x.length / 2)]) : '–';
     };
     return [
       ['Households', num(rows.length)],
@@ -111,7 +130,7 @@ function census(map, renderer, files) {
     const top = Math.max(1, ...counts);
     document.getElementById('cats').innerHTML = list.map(([i, name], k) => i < 0 && !counts[k] ? '' :
       '<label class="cat"><input type="checkbox" data-i="' + i + '"' + (off[by.id] && off[by.id].has(i) ? '' : ' checked') + '>' +
-      '<i style="background:' + color(by, i) + '"></i><span>' + name + '</span><b>' + num(counts[k]) +
+      '<i style="background:' + color(by, i) + '"></i><span>' + (i < 0 ? name : label(by, year, i)) + '</span><b>' + num(counts[k]) +
       ' <small>' + (rows.length ? Math.round(100 * counts[k] / rows.length) : 0) + '%</small></b>' +
       '<u><em style="width:' + 100 * counts[k] / top + '%;background:' + color(by, i) + '"></em></u></label>').join('');
     document.getElementById('chips').innerHTML = filters.length ?
