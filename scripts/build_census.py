@@ -1,6 +1,6 @@
-"""Build the census layer for 1920, 1930 and 1940.
+"""Build the census layer for 1900 to 1940.
 
-Usage: python scripts/build_census.py <repo> <1920.csv> <1930.csv> <1940.csv> <ipums .dat.gz>
+Usage: python scripts/build_census.py <repo> <1900.csv> <1910.csv> <1920.csv> <1930.csv> <1940.csv> <ipums .dat.gz>
 The CSVs are the Brown (John Logan) person files; the IPUMS fixed-width extract (usa_00013) adds
 1930 and 1940 household attributes, joined on histid.
 Writes data/census_<year>.json: one row per household, grouped into coarse categories, with no
@@ -346,7 +346,7 @@ def households(d, year):
         n = len(g)
         size = band(n, [2, 4, 6, 9])
         race = bpl = ten = rent = value = wage = lodger = occ = -1
-        if year == 1920:
+        if year < 1930:
             race = {'1': 0, '2': 1, '3': 2}.get(h.B_race, -1)
         else:
             if pd.notna(h.hispan):
@@ -366,7 +366,7 @@ def households(d, year):
                     if len(w):
                         wage = 0 if w.sum() == 0 else 1 + band(w.sum(), [500, 1000, 2000])
         # Everyone in the household by community, as flat [code, people, code, people, ...].
-        if year == 1920:
+        if year < 1930:
             codes = [{'1': 0, '2': 1, '3': 2}.get(x) for x in g.B_race]
         else:
             codes = [community(p) if pd.notna(p.hispan) else None for p in g.itertuples()]
@@ -375,7 +375,7 @@ def households(d, year):
     return rows
 
 
-def main(repo, f1920, f1930, f1940, ipums):
+def main(repo, f1900, f1910, f1920, f1930, f1940, ipums):
     hand_features = json.load(open(repo + '/data/addresses.geojson'))['features']
     hand, hand_points, hand_sides = {}, [], {}
     for f in hand_features:
@@ -387,7 +387,7 @@ def main(repo, f1920, f1930, f1940, ipums):
             hand_points.append((a, lat, lon))
 
     people = read_ipums(ipums)
-    brown = {1920: read_brown(f1920), 1930: read_brown(f1930), 1940: read_brown(f1940)}
+    brown = {1900: read_brown(f1900), 1910: read_brown(f1910), 1920: read_brown(f1920), 1930: read_brown(f1930), 1940: read_brown(f1940)}
 
     # 1930 coordinates, by address.
     d = brown[1930].dropna(subset=['lat', 'long']).drop_duplicates('B_hh')
@@ -450,7 +450,7 @@ def main(repo, f1920, f1930, f1940, ipums):
         return None
 
     for year, d in brown.items():
-        if year != 1920:
+        if year >= 1930:
             d = d.join(people, on='histid')
         rows = households(d, year)
         index, addresses, out, cache = {}, [], [], {}
@@ -474,7 +474,7 @@ def main(repo, f1920, f1930, f1940, ipums):
             out.append([index[label]] + row)
         total = {'households': len(rows), 'people': int(len(d))}
         used = {r[4] for r in out}
-        json.dump({'total': total, 'places': {k: v for k, v in PLACES.items() if k in used} if year != 1920 else {}, 'addresses': addresses, 'households': out},
+        json.dump({'total': total, 'places': {k: v for k, v in PLACES.items() if k in used} if year >= 1930 else {}, 'addresses': addresses, 'households': out},
                   open(repo + '/data/census_%d.json' % year, 'w'), separators=(',', ':'))
         by_place = np.bincount([addresses[r[0]][3] for r in out], minlength=4)
         print(year, 'mapped', len(out), 'of', len(rows), 'households;', sum(r[1] for r in out), 'of', len(d),
@@ -482,4 +482,4 @@ def main(repo, f1920, f1930, f1940, ipums):
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:6])
+    main(*sys.argv[1:8])

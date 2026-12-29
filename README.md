@@ -1,6 +1,6 @@
 # El Paso Sanborn Atlas
 
-- **[Open the atlas](https://hoffmanap.github.io/historic-ep/)**: sheets, 1920–1940 census households with color-by and filters, building uses, search
+- **[Open the atlas](https://hoffmanap.github.io/historic-ep/)**: sheets, 1900–1940 census households with color-by and filters, building uses, search
 - **[Georeferencer](https://hoffmanap.github.io/historic-ep/tools.html#georeference)**: place a new sheet with control points
 - **[Anchor tool](https://hoffmanap.github.io/historic-ep/tools.html#anchor)**: add address points. Click the two end houses on a block side and the ones between are spaced by house number, or add them one at a time
 
@@ -22,7 +22,7 @@ Opening `index.html` by double-clicking will not load the data.
 - `sheets/`, `thumbs/`: web copies of the sheets. Originals are not in this repo.
 - `data/manifest.json`: three map corners (lat, lon) per sheet.
 - `data/addresses.geojson`: address points (`address`, `use`), exported from the ArcGIS shapefile.
-- `data/census_1920.json`, `census_1930.json`, `census_1940.json`: one row per located household in grouped
+- `data/census_1900.json` to `census_1940.json`, one file per census: one row per located household in grouped
   categories (no names, record IDs or ages), built by `scripts/build_census.py`.
   Sources: Urban Transition Historical GIS Project (John Logan, Brown University) and IPUMS USA full count
   (1930 and 1940). Locations are approximate. Do not commit the person-level files.

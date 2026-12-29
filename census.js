@@ -13,11 +13,11 @@ function census(map, renderer, files) {
     value: { edges: [2000, 3500, 5000, 7500], round: 1000, cpi: { 1930: 16.7, 1940: 14.0 } },
     wage: { edges: [500, 1000, 2000], round: 100, cpi: { 1940: 13.9 }, none: 1 }   // wages were earned in 1939
   };
-  const YEARS = [1920, 1930, 1940];
+  const YEARS = [1900, 1910, 1920, 1930, 1940];
   const VARS = [
     { id: 'race', col: 3, name: 'Community of head', years: YEARS,
-      cats: y => y === 1920 ? ['White (includes Mexican-origin)', 'Black', 'Other'] : ['Mexican-born', 'Mexican American (U.S.-born)', 'Anglo (U.S.-born white)', 'African American', 'Chinese', 'Other immigrant', 'Other U.S.-born'],
-      color: (i, y) => (y === 1920 ? ['#257de0', '#6a4ce2', '#5f594f'] : ['#f47230', '#f2a600', '#257de0', '#6a4ce2', '#ec4647', '#00b894', '#5f594f'])[i] },
+      cats: y => y < 1930 ? ['White (includes Mexican-origin)', 'Black', 'Other'] : ['Mexican-born', 'Mexican American (U.S.-born)', 'Anglo (U.S.-born white)', 'African American', 'Chinese', 'Other immigrant', 'Other U.S.-born'],
+      color: (i, y) => (y < 1930 ? ['#257de0', '#6a4ce2', '#5f594f'] : ['#f47230', '#f2a600', '#257de0', '#6a4ce2', '#ec4647', '#00b894', '#5f594f'])[i] },
     { id: 'res', col: 11, multi: true, name: 'Community of residents (everyone)', years: YEARS,
       cats: y => VARS[0].cats(y), color: (i, y) => VARS[0].color(i, y) },
     { id: 'bpl', col: 4, name: 'Birthplace of head (state or country)', years: [1930, 1940], cats: y => data[y].places,
@@ -132,9 +132,9 @@ function census(map, renderer, files) {
       ['People per household', rows.length ? (people(rows) / rows.length).toFixed(1) : '–'],
       ['Renting', has('ten') ? share(5, 1) : '–'],
       ...[['Mexican-born', 0], ['Mexican American', 1], ['Anglo', 2], ['African American', 3], ['Chinese', 4]].map(([k, i]) => {
-        if (by.id !== 'res') return [k + ' heads', y === 1920 ? '–' : share(3, i)];
+        if (by.id !== 'res') return [k + ' heads', y < 1930 ? '–' : share(3, i)];
         const n = byCommunity(rows), all = [...n.values()].reduce((s, x) => s + x, 0);
-        return [k + ' residents', y === 1920 || !all ? '–' : num(n.get(i) || 0)];
+        return [k + ' residents', y < 1930 || !all ? '–' : num(n.get(i) || 0)];
       }),
       ['With lodgers', has('lodger') ? share(9, 1) : '–'],
       ['Median rent', has('rent') ? median('rent') : '–'],
@@ -169,8 +169,8 @@ function census(map, renderer, files) {
     // A year is left out of the comparison when it cannot apply one of the filters.
     const wanted = VARS.filter(v => off[v.id] && off[v.id].size);
     const cols = YEARS.map(y => {
-      // Race categories differ in 1920, so a race filter cannot carry across that year.
-      const ok = wanted.every(v => v.years.includes(y) && (!['race', 'res'].includes(v.id) || (y === 1920) === (year === 1920)));
+      // Race categories differ before 1930, so a race filter cannot carry across that year.
+      const ok = wanted.every(v => v.years.includes(y) && (!['race', 'res'].includes(v.id) || (y < 1930) === (year < 1930)));
       return ok ? stats(y, inView(y).filter(r => passes(r, wanted))) : null;
     });
     document.getElementById('years').innerHTML = '<table class="cmp"><tr><th></th>' + YEARS.map(y => '<th>' + y + '</th>').join('') + '</tr>' +
@@ -211,8 +211,8 @@ function census(map, renderer, files) {
   return {
     layer,
     setYear(y) {
-      // 1920 codes race differently, so a race filter does not carry into or out of it.
-      if (y && year && (y === 1920) !== (year === 1920)) { delete off.race; delete off.res; }
+      // 1900–1920 code race differently, so a race filter does not carry into or out of it.
+      if (y && year && (y < 1930) !== (year < 1930)) { delete off.race; delete off.res; }
       year = y;
       if (y) { if (!by.years.includes(y)) by = VARS[0]; options(); }
       else document.getElementById('coverage').textContent = '';
