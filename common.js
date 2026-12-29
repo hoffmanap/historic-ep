@@ -50,7 +50,7 @@ function sheetLayer(map, manifest, getOpacity) {
   function refresh() {
     const view = map.getBounds().pad(0.2), full = map.getZoom() >= 17;
     for (const s of manifest) {
-      const want = view.intersects(bounds(s)) ? (full ? s.file : s.thumb || s.file) : null;
+      const want = view.intersects(bounds(s)) ? (full ? s.view || s.file : s.thumb || s.view || s.file) : null;
       const cur = live.get(s.sheet);
       if (cur && cur.url === want) continue;
       if (cur) { group.removeLayer(cur.layer); live.delete(s.sheet); }
