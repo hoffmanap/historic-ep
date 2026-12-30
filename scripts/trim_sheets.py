@@ -5,6 +5,9 @@ Run from the repo root after adding or moving sheets:  python3 scripts/trim_shee
 Sources in sheets/ are never changed. Trimmed copies go to views/ and are named in
 the manifest as "view", which the map draws instead of "file".
 
+Ground goes to the sheet whose buildings are nearest, so a blank margin never
+covers another sheet's block and no building is cut in two.
+
 A sheet's footprint is where it has linework or colour (blank paper, margins,
 compasses and page numbers drop out). Where footprints overlap: volume 1 sheets
 win (already cut to their blocks), then 50 ft sheets over 100 ft sheets, then the
@@ -38,6 +41,7 @@ H = int((y1 - (pts[:, 1].min() - 50)) / RES)
 best = np.zeros((H, W), np.float32)
 owner = np.full((H, W), -1, np.int16)
 sheets = []
+buildings = []
 for i, s in enumerate(M):
     im = cv2.imread(f"{repo}/{s['file']}", cv2.IMREAD_UNCHANGED)
     if im.shape[2] == 3:
@@ -77,7 +81,20 @@ for i, s in enumerate(M):
     depth = cv2.distanceTransform(np.pad(foot.astype(np.uint8), 1), cv2.DIST_L2, 3)[1:-1, 1:-1] * RES
     coarse = np.hypot(*((b - a) / w)) > 0.3
     tier = 3 if vol1 else 1 if coarse else 2
-    score = np.where(foot, tier * 10000 + depth, 0).astype(np.float32)
+    # Coloured buildings on this sheet. Ground near one beats another sheet's blank margin.
+    hsv = cv2.cvtColor(im[..., :3], cv2.COLOR_BGR2HSV)
+    sat = hsv[..., 1].astype(int)
+    paper = np.median(sat[(im[..., 3] > 0) & (sat < 80)])
+    colour = (((sat > paper + 35) | ((hsv[..., 0] > 85) & (hsv[..., 0] < 125) & (sat > 40))) &
+              (hsv[..., 2] > 80) & (im[..., 3] > 0)).astype(np.uint8) * 255
+    colour = (cv2.warpAffine(colour, T, size, flags=cv2.INTER_AREA) > 100).astype(np.uint8)
+    colour = cv2.morphologyEx(colour, cv2.MORPH_OPEN, disk(1.4))
+    solid = cv2.morphologyEx(np.pad(colour, 40), cv2.MORPH_CLOSE, disk(18))[40:-40, 40:-40]  # fill empty lots in a row
+    # How close each spot is to this sheet's buildings (0-60 m), so seams fall halfway between two sheets' blocks.
+    away = cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5) * RES if solid.any() else np.full(solid.shape, 60.0)
+    close = np.round(np.clip(60 - away, 0, 60))
+    buildings.append(np.packbits(cv2.dilate(colour, disk(1.4)).astype(bool) & alpha))
+    score = np.where(foot, (100 if vol1 else 0) * 100000 + close * 1000 + tier * 100 + depth / 10, 0).astype(np.float32)
     win = score > best[Y0:Y1, X0:X1]
     best[Y0:Y1, X0:X1][win] = score[win]
     owner[Y0:Y1, X0:X1][win] = i
@@ -93,6 +110,19 @@ for i, (T, (X0, Y0, X1, Y1), w, h, bits, shape, _) in enumerate(sheets):
     alpha = np.unpackbits(bits, count=shape[0] * shape[1]).reshape(shape).astype(bool)
     own = owner[Y0:Y1, X0:X1]
     own[alpha & (own < 0) & union[Y0:Y1, X0:X1]] = i
+
+# Never cut through a building: whoever holds most of it gets all of it.
+taken = np.zeros((H, W), bool)
+for i, (T, (X0, Y0, X1, Y1), w, h, bits, shape, _) in enumerate(sheets):
+    b = np.unpackbits(buildings[i], count=shape[0] * shape[1]).reshape(shape).astype(np.uint8)
+    n, lab, stat, _ = cv2.connectedComponentsWithStats(b)
+    own = owner[Y0:Y1, X0:X1]
+    held = np.bincount(lab[own == i], minlength=n)
+    keep = (held > 0.5 * stat[:, cv2.CC_STAT_AREA]) & (stat[:, cv2.CC_STAT_AREA] * RES ** 2 < 4000)
+    keep[0] = False
+    give = keep[lab] & ~taken[Y0:Y1, X0:X1]
+    own[give] = i
+    taken[Y0:Y1, X0:X1] |= give
 
 os.makedirs(repo + '/views', exist_ok=True)
 for i, s in enumerate(M):
