@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="style.css"><title>El Paso Sanborn Tools</title>
-<style>#geo{flex:1;display:flex;min-width:0}#img{flex:1;background:#333;border-right:3px solid var(--accent)}.pin{background:var(--accent);color:#fff;border:1.5px solid #fff;border-radius:50%;text-align:center;font:700 11px/18px system-ui}[hidden]{display:none!important}.modes label{margin-right:12px}.pair{display:flex;gap:6px}.pair input{min-width:0}#nums{width:100%;box-sizing:border-box}.end{background:#111}.adot{border-radius:50%;box-sizing:border-box;cursor:move}.adot.old{background:#666;border:1.5px solid #fff}.adot.est{background:#2aa8e0;border:1.5px solid #fff;cursor:pointer}.adot.rough{background:#fff;border:2.5px solid #2aa8e0;cursor:pointer}.deleting .adot,.deleting{cursor:crosshair!important}.danger{color:#b00020}#sideAnc label.note{display:block}.adot.new{background:#fc3;border:2px solid #111}.edit label{display:block;font-size:12px;margin-bottom:6px}.edit input{display:block;width:180px}</style></head><body>
+<style>#geo{flex:1;display:flex;min-width:0}#img{flex:1;background:#333;border-right:3px solid var(--accent)}.pin{background:var(--accent);color:#fff;border:1.5px solid #fff;border-radius:50%;text-align:center;font:700 11px/18px system-ui}[hidden]{display:none!important}.modes label{margin-right:12px}.pair{display:flex;gap:6px}.pair input{min-width:0}#nums{width:100%;box-sizing:border-box}.end{background:#111}.adot{border-radius:50%;box-sizing:border-box;cursor:move}.adot.old{background:#666;border:1.5px solid #fff}.adot.est{background:#2aa8e0;border:1.5px solid #fff;cursor:pointer}.adot.rough{background:#fff;border:2.5px solid #2aa8e0;cursor:pointer}.deleting .adot,.deleting{cursor:crosshair!important}.danger{color:#b00020}#sideAnc label.note{display:block}.adot.sug{background:#7b3fe4;border:1.5px solid #fff;cursor:pointer}.adot.sug.check{box-shadow:0 0 0 3px #7b3fe488}.adot.ask{background:#f58a07;border:1.5px solid #fff;cursor:pointer}.adot.ask:after{content:"?";display:block;color:#111;font:700 9px/10px system-ui;text-align:center}.adot.new{background:#fc3;border:2px solid #111}.edit label{display:block;font-size:12px;margin-bottom:6px}.edit input{display:block;width:180px}</style></head><body>
 <div id="app">
 <header><h1>Sanborn Tools</h1>
   <div><button id="tabGeo" class="on">1. Georeference a sheet</button><button id="tabAnc">2. Anchor addresses</button></div>
@@ -28,7 +28,7 @@
   <div class="modes"><label><input type="radio" name="mode" value="block" checked> Fill a block side</label><label><input type="radio" name="mode" value="one"> One at a time</label></div>
   <input id="use" type="text" list="uses" placeholder="Use, e.g. Dwelling"><datalist id="uses"></datalist>
   <div id="blockBox">
-    <input id="street" type="text" placeholder="Street, e.g. Sacramento">
+    <input id="street" type="text" list="streets" placeholder="Street, e.g. Sacramento"><datalist id="streets"></datalist>
     <div class="pair"><input id="from" type="number" placeholder="First no."><input id="to" type="number" placeholder="Last no."></div>
     <p class="note">Click the first house, then the last house, on one side of one block. Drag either end to adjust.</p>
     <p id="ends" class="note"></p>
@@ -39,9 +39,15 @@
     <p class="note">Addresses are spaced by house number along a straight line. For a curve or a jog, do it in two pieces.</p>
   </div>
   <div id="oneBox" hidden>
-    <input id="addr" type="text" placeholder="Address, e.g. 214 W Franklin Ave">
+    <input id="addr" type="text" list="addrs" placeholder="Address, e.g. 214 W Franklin Ave"><datalist id="addrs"></datalist>
     <p class="note">Click the building on the map. The house number steps up by 2 after each click. Drag a new dot to move it.</p>
   </div>
+  <h2>Suggestions</h2>
+  <p id="sugCount" class="note"></p>
+  <label class="note"><input id="showSug" type="checkbox" checked> Purple: number read off the sheet and matched to a census address</label>
+  <label class="note"><input id="showAsk" type="checkbox" checked> Orange ?: number needs a starting point. Click it and pick the street</label>
+  <button id="nextSug">Next suggestions</button> <button id="nextAsk">Next ?</button> <button id="acceptSug">Accept all on screen</button>
+  <p class="note">Click a purple dot to accept, correct or reject it. Dragging it accepts it where you drop it. A ring around it means the census shows 3+ households, so check the use.</p>
   <h2>Clean up</h2>
   <button id="delMode">Delete mode: off</button> <button id="undo" disabled>Undo</button>
   <p id="delNote" class="note">Or click any single dot and choose Delete.</p>

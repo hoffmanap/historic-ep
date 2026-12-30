@@ -185,6 +185,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   // Deletions are kept in this browser until the exported file is published. "removed" lists addresses
   // that must not be placed by estimate again.
   let del = store.get('eps-del', { ids: [], removed: [] }), deleting = false;
+  del.rejected = del.rejected || [];
   const history = [];
   const snapshot = () => history.push(JSON.stringify({ del, added, edits })) > 100 && history.shift();
   const keyParts = a => { const [n, dir, street] = addrKey(a).split('|'); return { full: addrKey(a), base: n + '|' + street, dir }; };
@@ -208,6 +209,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     items.forEach(it => {
       if (it.kind === 'old') { del.ids.push(it.f.id0); addresses.push(current(it.f).address); }
       else if (it.kind === 'new') { added.splice(added.indexOf(it.p), 1); addresses.push(it.p.address); }
+      else if (it.kind === 'sug') del.rejected.push(it.address);  // wrong spot; the address itself may be fine
       else addresses.push(...it.spot.addresses);
     });
     suppress(addresses);
@@ -273,6 +275,13 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     anc.on('moveend', drawEst);
     $('showEst').onchange = drawEst;
     mine = L.layerGroup().addTo(anc);
+    askLayer = L.layerGroup().addTo(anc); sugLayer = L.layerGroup().addTo(anc);
+    anc.on('moveend', drawSug);
+    $('showSug').onchange = $('showAsk').onchange = () => { drawSug(); drawEst(); };
+    $('acceptSug').onclick = acceptInView;
+    $('nextSug').onclick = () => jump(pending);
+    $('nextAsk').onclick = () => jump(unsure);
+    loadDetected();
     $('showRough').onchange = drawEst;
     $('delMode').onclick = () => setDeleting(!deleting);
     $('undo').onclick = undo;
@@ -336,7 +345,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   }
   function drawEst() {
     if (!estLayer) return;
-    const used = addressSet(livePoints()), removed = addressSet((geo.removed || []).concat(del.removed));
+    const used = addressSet(livePoints().concat($('showSug').checked ? pending.map(p => p.address) : [])), removed = addressSet((geo.removed || []).concat(del.removed));
     const near = anc.getZoom() >= 18, view = anc.getBounds().pad(.3);
     for (const s of spots) {
       const left = s.all.filter(p => !used(p.address) && !removed(p.address));
@@ -382,6 +391,139 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     });
     return deletable(m, item);
   }
+  // ---- suggestions from the printed house numbers ----
+  // data/detected.json: "det" [number, lat, lng, sheet] read off the scans, "numbers" the census
+  // addresses with that number, "check" addresses where the census shows 3+ households.
+  // A number becomes a suggestion when one street's points are clearly the closest.
+  let found = null, baseRefs = [], pending = [], unsure = [], sugLayer = null, askLayer = null;
+  const metresTo = (a, b) => Math.hypot((a[0] - b[0]) * 110900, (a[1] - b[1]) * 94600);
+  async function loadDetected() {
+    const data = await get('data/detected.json', null);
+    if (!data) return;
+    const census = await get('data/census_1930.json', { addresses: [] });
+    baseRefs = census.addresses.filter(a => a[3] === 2);
+    found = data; found.flag = new Set(data.check);
+    fillStreets();
+    suggest(); drawSug(); drawEst();
+  }
+  function suggest() {
+    if (!found) return;
+    const refs = new Map();
+    const blockOf = a => { const [n, , street] = addrKey(a).split('|'); return street === undefined ? null : street + '|' + Math.floor(parseInt(n, 10) / 100); };
+    const addRef = (a, lat, lng) => { const k = blockOf(a); if (k) { if (!refs.has(k)) refs.set(k, []); refs.get(k).push([lat, lng]); } };
+    baseRefs.forEach(a => addRef(a[0], a[1], a[2]));
+    geo.features.filter(f => !gone(f)).forEach(f => { const v = current(f); addRef(v.address, v.at[1], v.at[0]); });
+    added.forEach(p => addRef(p.address, p.lat, p.lng));
+    const rejected = new Set((geo.rejected || []).concat(del.rejected));
+    const got = new Map();
+    for (let pass = 0; pass < 4; pass++) {
+      const fresh = new Map();
+      for (const [n, lat, lng, sheet] of found.det) {
+        const scores = [];
+        for (const address of found.numbers[n] || []) {
+          const near = refs.get(blockOf(address));
+          if (near) scores.push({ address, street: addrKey(address).split('|')[2], d: Math.min(...near.map(p => metresTo([lat, lng], p))) });
+        }
+        if (!scores.length) continue;
+        scores.sort((a, b) => a.d - b.d);
+        const best = scores[0], rival = scores.find(s => s.street !== best.street);
+        if (best.d >= 110 || (rival && rival.d <= Math.max(best.d * 1.6, best.d + 35)) || rejected.has(best.address)) continue;
+        if (!fresh.has(best.address) || best.d < fresh.get(best.address).d) fresh.set(best.address, { address: best.address, lat, lng, sheet, d: best.d });
+      }
+      let grew = false;
+      fresh.forEach((v, k) => { if (!got.has(k)) { grew = true; addRef(k, v.lat, v.lng); } got.set(k, v); });
+      if (!grew) break;
+    }
+    const used = addressSet(livePoints()), removed = addressSet((geo.removed || []).concat(del.removed));
+    pending = [...got.values()].filter(p => !used(p.address) && !removed(p.address));
+    // Numbers that could belong to a census address but have no street yet.
+    const placed = [...got.values()].map(p => [p.lat, p.lng]);
+    geo.features.filter(f => !gone(f)).forEach(f => { const v = current(f); placed.push([v.at[1], v.at[0]]); });
+    added.forEach(p => placed.push([p.lat, p.lng]));
+    unsure = found.det.filter(([n, lat, lng]) => !placed.some(p => metresTo([lat, lng], p) < 30))
+      .map(([n, lat, lng]) => ({ lat, lng, options: (found.numbers[n] || []).filter(a => !used(a) && !removed(a) && !got.has(a)) }))
+      .filter(w => w.options.length);
+  }
+  const useFor = address => found.flag.has(address) ? '' : 'Dwelling';
+  function accept(address, use, at) {
+    snapshot();
+    added.push({ address, use, lat: +at.lat.toFixed(7), lng: +at.lng.toFixed(7) });
+    drawAdded();
+  }
+  // While block ends are being chosen, a click on a suggestion counts as a click on the map.
+  const passToBlock = m => m.on('click', e => {
+    if (!deleting && mode() === 'block' && ends.length < 2 && $('street').value.trim() && $('from').value && $('to').value) { m.closePopup(); ends.push(e.latlng); drawBlock(); }
+  });
+  // Markers are kept while unchanged, so a redraw (a popup panning the map) does not close an open popup.
+  const shownSug = new Map(), shownAsk = new Map();
+  function sync(layer, shown, items, keyOf, make) {
+    const want = new Map(items.map(i => [keyOf(i), i]));
+    shown.forEach((m, k) => { if (!want.has(k)) { layer.removeLayer(m); shown.delete(k); } });
+    want.forEach((i, k) => { if (!shown.has(k)) shown.set(k, make(i).addTo(layer)); });
+  }
+  function drawSug() {
+    if (!sugLayer) return;
+    $('sugCount').textContent = found ? pending.length + ' suggestions waiting, ' + unsure.length + ' numbers need a street.' : 'No suggestions loaded.';
+    const view = anc.getBounds().pad(.3), near = !!found && anc.getZoom() >= 17;
+    sync(sugLayer, shownSug, near && $('showSug').checked ? pending.filter(p => view.contains([p.lat, p.lng])) : [], p => [p.address, p.lat, p.lng].join(), p => {
+      const m = L.marker([p.lat, p.lng], { icon: dot(found.flag.has(p.address) ? 'sug check' : 'sug'), draggable: true }).bindTooltip(esc(p.address))
+        .on('dragend', e => accept(p.address, useFor(p.address) || useOrDwelling(), e.target.getLatLng()));
+      m.bindPopup(() => {
+        const box = document.createElement('form');
+        box.className = 'edit';
+        box.innerHTML = '<label>Address<input name="address" value="' + esc(p.address) + '"></label><label>Use<input name="use" list="uses" value="' + esc(useFor(p.address)) + '" placeholder="Census shows 3+ households"></label><button class="primary">Accept</button> <button type="button" class="danger">Reject</button>';
+        box.onsubmit = e => { e.preventDefault(); m.closePopup(); accept(box.address.value.trim() || p.address, box.use.value.trim(), L.latLng(p.lat, p.lng)); };
+        box.querySelector('.danger').onclick = () => { m.closePopup(); dropItems([{ kind: 'sug', address: p.address }]); };
+        return box;
+      });
+      passToBlock(m);
+      return deletable(m, { kind: 'sug', address: p.address });
+    });
+    sync(askLayer, shownAsk, near && $('showAsk').checked && anc.getZoom() >= 18 ? unsure.filter(w => view.contains([w.lat, w.lng])) : [], w => [w.lat, w.lng, ...w.options].join(), w => {
+      const m = L.marker([w.lat, w.lng], { icon: dot('ask') }).bindTooltip('Which street? ' + esc(w.options[0].split(' ')[0]));
+      m.bindPopup(() => {
+        const box = document.createElement('form');
+        box.className = 'edit';
+        box.innerHTML = '<label>Which address is this?<select name="address">' + w.options.map(a => '<option>' + esc(a) + '</option>').join('') + '</select></label><label>Use<input name="use" list="uses" value="Dwelling"></label><button class="primary">Place here</button>';
+        box.onsubmit = e => { e.preventDefault(); m.closePopup(); accept(box.address.value, box.use.value.trim(), L.latLng(w.lat, w.lng)); };
+        return box;
+      });
+      passToBlock(m);
+      return m;
+    });
+  }
+  function acceptInView() {
+    const view = anc.getBounds();
+    const list = pending.filter(p => view.contains([p.lat, p.lng]) && !found.flag.has(p.address));
+    if (anc.getZoom() < 18) return alert('Zoom in to one or two blocks first, so you can see what you are accepting.');
+    if (!list.length || !confirm('Accept ' + list.length + ' suggestions on screen as Dwelling? Undo brings them back.')) return;
+    snapshot();
+    list.forEach(p => added.push({ address: p.address, use: 'Dwelling', lat: +p.lat.toFixed(7), lng: +p.lng.toFixed(7) }));
+    drawAdded();
+  }
+  // Move to the closest item that is not already on screen.
+  function jump(list) {
+    const view = anc.getBounds(), c = anc.getCenter();
+    const away = list.filter(p => !view.contains([p.lat, p.lng]) || anc.getZoom() < 18);
+    if (!away.length) return;
+    const next = away.reduce((a, b) => metresTo([a.lat, a.lng], [c.lat, c.lng]) <= metresTo([b.lat, b.lng], [c.lat, c.lng]) ? a : b);
+    anc.setView([next.lat, next.lng], 19);
+  }
+  // Street names from the census, offered while typing so spellings and N/S/E/W stay consistent.
+  function fillStreets() {
+    const names = new Map();
+    Object.values(found.numbers).flat().forEach(a => {
+      const street = a.replace(/^\d+(\s+1\/2)?\s+/, ''), k = addrKey('1 ' + street);
+      const n = names.get(k) || new Map(); n.set(street, (n.get(street) || 0) + 1); names.set(k, n);
+    });
+    const streets = [...names.values()].map(n => [...n].sort((a, b) => b[1] - a[1])[0][0]).sort();
+    $('streets').innerHTML = streets.map(s => '<option value="' + esc(s) + '">').join('');
+    $('addr').oninput = () => {
+      const m = $('addr').value.match(/^(\d+(?:\s+1\/2)?)\s+(.*)/);
+      const typed = m ? m[2].toLowerCase() : '';
+      $('addrs').innerHTML = m ? streets.filter(s => s.toLowerCase().includes(typed)).slice(0, 12).map(s => '<option value="' + esc(m[1] + ' ' + s) + '">').join('') : '';
+    };
+  }
   // Drag a box in delete mode to remove every dot inside it.
   function boxDelete() {
     let start = null, rect = null;
@@ -401,7 +543,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
       if (!rect) return;
       const b = rect.getBounds(), items = [];
       anc.removeLayer(rect); rect = null;
-      [old, estLayer, mine].forEach(g => g.eachLayer(m => { if (b.contains(m.getLatLng())) items.push(m.item); }));
+      [old, estLayer, mine, sugLayer].forEach(g => g.eachLayer(m => { if (b.contains(m.getLatLng())) items.push(m.item); }));
       if (items.length < 25 || confirm('Delete ' + items.length + ' dots?')) dropItems(items);
     });
   }
@@ -489,6 +631,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     });
     $('n').textContent = added.length;
     $('undo').disabled = !history.length;
+    suggest(); drawSug();
     drawEst();
     $('added').innerHTML = added.map((p, i) => '<div class="hit"><span class="x" data-i="' + i + '">×</span>' + (i + 1) + '. ' + esc(p.address) + '<br><small>' + esc(p.use) + '</small></div>').join('');
   }
@@ -504,7 +647,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     if (p.address !== f.properties.address) p.was = f.properties.was || f.properties.address;
     return { ...f, geometry: at ? { type: 'Point', coordinates: at } : f.geometry, properties: p };
   }).concat(added.map(p =>
-    ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use, added: true, ...(p.estimated && { estimated: true }) } }))), removed: removedOut() }));
+    ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use, added: true, ...(p.estimated && { estimated: true }) } }))), removed: removedOut(), rejected: [...new Set((geo.rejected || []).concat(del.rejected))] }));
   // An address that has a point again is no longer "removed".
   const removedOut = () => { const has = addressSet(livePoints()); return [...new Set((geo.removed || []).concat(del.removed))].filter(a => !has(a)); };
   const cell = s => { s = String(s); if (/^[=+\-@]/.test(s) && isNaN(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
