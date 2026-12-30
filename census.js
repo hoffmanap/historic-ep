@@ -1,7 +1,7 @@
 // Census view of the atlas: year switch, color-by, category filters and summary figures.
 // data/census_<year>.json: addresses [label, lat, lon, placement]; households
 // [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers, occupation, residents], -1 = not recorded.
-function census(map, renderer, files) {
+function census(map, renderer, files, area) {
   const RAMP = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#0d366b'];
   const HUES = ['#2a78d6', '#eda100', '#1baf7a', '#4a3aa7'];
   const OCC_HUES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#6a4ce2', '#5f594f'];
@@ -101,17 +101,17 @@ function census(map, renderer, files) {
     const filters = active(year);
     for (const a of data[year].at) {
       const rows = a.rows.filter(r => passes(r, filters));
-      if (!rows.length) continue;
+      if (!rows.length || !area.has(a.ll)) continue;
       a.m = L.circleMarker(a.ll, { renderer, radius: Math.min(12, 2.5 + Math.sqrt(people(rows))), color: '#fff', weight: 1,
         fillColor: lead(rows, by, year), fillOpacity: .9 }).bindPopup(() => popup(a, year));
       layer.addLayer(a.m);
     }
   }
 
-  // Households at addresses inside the map view.
+  // Households at addresses inside the focus area, or the map view if none is drawn.
   function inView(y) {
     const v = map.getBounds();
-    return data[y].at.filter(a => v.contains(a.ll)).flatMap(a => a.rows);
+    return data[y].at.filter(a => area.active ? area.has(a.ll) : v.contains(a.ll)).flatMap(a => a.rows);
   }
 
   function stats(y, rows) {
@@ -209,7 +209,7 @@ function census(map, renderer, files) {
   map.on('moveend', panel);
 
   return {
-    layer,
+    layer, redraw,
     setYear(y) {
       // 1900–1920 code race differently, so a race filter does not carry into or out of it.
       if (y && year && (y < 1930) !== (year < 1930)) { delete off.race; delete off.res; }

@@ -15,13 +15,13 @@
     <div id="chips"></div>
     <div id="cats"></div>
     <p class="note">Uncheck a category to filter it out. Filters stay on when you change the color or the year. Dot size shows people; gray means a tie or not recorded.</p>
-    <h2>Households in view</h2>
+    <h2>Households <span class="where">in view</span></h2>
     <div id="tiles"></div>
     <h2>Same view and filters by year</h2>
     <div id="years"></div>
   </div>
   <div id="use">
-    <h2>Building use (in view)</h2>
+    <h2>Building use (<span class="where">in view</span>)</h2>
     <div id="legend"></div>
     <p class="note" id="total"></p>
     <p class="note">Only some buildings have address points so far. A sheet without dots has not been anchored yet; it does not mean the buildings were empty.</p>
@@ -45,7 +45,11 @@
   const op = document.getElementById('op');
   const sheets = sheetLayer(map, manifest, () => op.value / 100);
   const off = new Set(), renderer = L.canvas({ padding: .5 });
-  const atlasCensus = census(map, renderer, years);
+  const area = focusArea(map, () => {
+    document.querySelectorAll('.where').forEach(e => e.textContent = area.active ? 'in focus area' : 'in view');
+    atlasCensus.redraw(); draw(); count();
+  });
+  const atlasCensus = census(map, renderer, years, area);
   const points = geo.features.map(f => {
     const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), g = useGroup(p.use);
     const m = L.circleMarker(ll, { renderer, radius: 5, color: '#fff', weight: 1, fillColor: USE_GROUPS[g][1], fillOpacity: .95 })
@@ -54,15 +58,15 @@
   });
   const dots = L.layerGroup().addTo(map);
   L.control.layers(bases, { 'Sanborn sheets': sheets.group, 'Address points': dots, 'Census dots': atlasCensus.layer }).addTo(map);
-  function draw() { dots.clearLayers(); mode === 'use' && points.forEach(p => off.has(p.g) || dots.addLayer(p.m)); }
+  function draw() { dots.clearLayers(); mode === 'use' && points.forEach(p => off.has(p.g) || !area.has(p.ll) || dots.addLayer(p.m)); }
   const legend = document.getElementById('legend');
   legend.innerHTML = USE_GROUPS.map((g, i) => '<label class="use"><input type="checkbox" checked data-i="' + i + '"><i style="background:' + g[1] + '"></i>' + esc(g[0]) + '<b></b></label>').join('');
   legend.onchange = e => { const i = +e.target.dataset.i; e.target.checked ? off.delete(i) : off.add(i); draw(); };
   function count() {
     const v = map.getBounds(), n = USE_GROUPS.map(() => 0);
-    points.forEach(p => v.contains(p.ll) && n[p.g]++);
+    points.forEach(p => (area.active ? area.has(p.ll) : v.contains(p.ll)) && n[p.g]++);
     legend.querySelectorAll('b').forEach((b, i) => b.textContent = n[i]);
-    document.getElementById('total').textContent = n.reduce((a, b) => a + b, 0) + ' of ' + points.length + ' address points in view.';
+    document.getElementById('total').textContent = n.reduce((a, b) => a + b, 0) + ' of ' + points.length + ' address points ' + (area.active ? 'in focus area.' : 'in view.');
   }
   map.on('moveend', count);
   op.oninput = () => sheets.setOpacity(op.value / 100);

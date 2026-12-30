@@ -69,6 +69,59 @@ function sheetLayer(map, manifest, getOpacity) {
   };
 }
 
+// Lasso: drag a shape on the map to limit dots and figures to a focus area.
+function focusArea(map, onChange) {
+  let ring = null, shape = null, armed = false, pts = null;
+  const box = map.getContainer();
+  const ctl = L.control({ position: 'topleft' });
+  let draw, clear;
+  ctl.onAdd = () => {
+    const d = L.DomUtil.create('div', 'leaflet-bar lasso');
+    draw = L.DomUtil.create('button', '', d); draw.type = 'button';
+    clear = L.DomUtil.create('button', '', d); clear.type = 'button'; clear.textContent = 'Clear area'; clear.hidden = true;
+    draw.onclick = () => arm(!armed);
+    clear.onclick = () => { remove(); ring = null; clear.hidden = true; onChange(); };
+    L.DomEvent.disableClickPropagation(d);
+    arm(false);
+    return d;
+  };
+  function arm(on) {
+    armed = on; pts = null;
+    draw.textContent = on ? 'Drag to circle an area (cancel)' : 'Draw focus area';
+    box.classList.toggle('drawing', on);
+    for (const h of ['dragging', 'touchZoom', 'doubleClickZoom', 'boxZoom']) map[h] && map[h][on ? 'disable' : 'enable']();
+  }
+  const remove = () => { shape && map.removeLayer(shape); shape = null; };
+  const style = { color: '#111', weight: 2.5, dashArray: '6 4', fillOpacity: .04, interactive: false };
+  ctl.addTo(map);
+  box.addEventListener('pointerdown', e => {
+    if (!armed || e.button > 0 || e.target.closest('.leaflet-control')) return;
+    e.preventDefault(); box.setPointerCapture(e.pointerId);
+    remove(); pts = [map.mouseEventToLatLng(e)];
+    shape = L.polyline(pts, style).addTo(map);
+  });
+  box.addEventListener('pointermove', e => { if (pts) { pts.push(map.mouseEventToLatLng(e)); shape.setLatLngs(pts); } });
+  box.addEventListener('pointerup', () => {
+    if (!pts) return;
+    const done = pts; remove(); arm(false);
+    if (done.length > 4) { ring = done; clear.hidden = false; }
+    if (ring) shape = L.polygon(ring, style).addTo(map);
+    onChange();
+  });
+  return {
+    get active() { return !!ring; },
+    has(p) {
+      if (!ring) return true;
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i], b = ring[j];
+        if ((a.lat > p.lat) !== (b.lat > p.lat) && p.lng < (b.lng - a.lng) * (p.lat - a.lat) / (b.lat - a.lat) + a.lng) inside = !inside;
+      }
+      return inside;
+    }
+  };
+}
+
 function download(name, content, type) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type: type || 'application/json' }));
