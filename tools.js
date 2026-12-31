@@ -325,7 +325,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
       const address = $('addr').value.trim();
       if (!address) { $('addr').focus(); return; }
       snapshot();
-      added.push({ address, use: $('use').value.trim(), lat: +e.latlng.lat.toFixed(7), lng: +e.latlng.lng.toFixed(7) });
+      added.push({ address, use: useOrDwelling(), lat: +e.latlng.lat.toFixed(7), lng: +e.latlng.lng.toFixed(7) });
       $('addr').value = address.replace(/^\d+/, n => +n + 2);
       drawAdded();
     });
@@ -465,7 +465,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
       .map(([n, lat, lng]) => ({ lat, lng, options: (found.numbers[n] || []).filter(a => !used(a) && !removed(a) && !got.has(a)) }))
       .filter(w => w.options.length);
   }
-  const useFor = address => found.flag.has(address) ? '' : 'Dwelling';
+  const useFor = () => 'Dwelling';
   function accept(address, use, at) {
     snapshot();
     added.push({ address, use, lat: +at.lat.toFixed(7), lng: +at.lng.toFixed(7) });
@@ -502,11 +502,11 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     const view = anc.getBounds().pad(.3), near = !!found && anc.getZoom() >= 17;
     sync(sugLayer, shownSug, near && $('showSug').checked ? sugs.filter(p => view.contains([p.lat, p.lng])) : [], p => [p.address, p.lat, p.lng].join(), p => {
       const m = L.marker([p.lat, p.lng], { icon: dot(found.flag.has(p.address) ? 'sug check' : 'sug'), draggable: true }).bindTooltip(esc(p.address))
-        .on('dragend', e => accept(p.address, useFor(p.address) || useOrDwelling(), e.target.getLatLng()));
+        .on('dragend', e => accept(p.address, useFor(), e.target.getLatLng()));
       m.bindPopup(() => {
         const box = document.createElement('form');
         box.className = 'edit';
-        box.innerHTML = '<label>Address<input name="address" value="' + esc(p.address) + '"></label><label>Use<input name="use" list="uses" value="' + esc(useFor(p.address)) + '" placeholder="Census shows 3+ households"></label><button class="primary">Accept</button> <button type="button" class="danger">Reject</button>';
+        box.innerHTML = '<label>Address<input name="address" value="' + esc(p.address) + '"></label><label>Use<input name="use" list="uses" value="' + useFor() + '"></label><button class="primary">Accept</button> <button type="button" class="danger">Reject</button>';
         box.onsubmit = e => { e.preventDefault(); m.closePopup(); accept(box.address.value.trim() || p.address, box.use.value.trim(), L.latLng(p.lat, p.lng)); };
         box.querySelector('.danger').onclick = () => { m.closePopup(); dropItems([{ kind: 'sug', address: p.address }]); };
         return box;
@@ -529,7 +529,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   }
   function acceptInView() {
     const view = anc.getBounds();
-    const list = inScope(pending).filter(p => view.contains([p.lat, p.lng]) && !found.flag.has(p.address));
+    const list = inScope(pending).filter(p => view.contains([p.lat, p.lng]));
     if (anc.getZoom() < 18) return alert('Zoom in to one or two blocks first, so you can see what you are accepting.');
     if (!list.length || !confirm('Accept ' + list.length + ' suggestions on screen as Dwelling? Undo brings them back.')) return;
     snapshot();
@@ -598,25 +598,42 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   const mode = () => document.querySelector('input[name=mode]:checked').value;
   const num = s => parseInt(s, 10) + (/^\d+\s+1\/2/.test(s) ? .5 : 0);
   function fillNumbers() {
-    const a = +$('from').value, b = +$('to').value, list = [];
+    const a = +$('from').value, b = +$('to').value;
+    let list = [];
     if (a && b && Math.abs(b - a) <= 200) {
-      const step = (b - a) % 2 ? 1 : 2, dir = b < a ? -step : step;
-      for (let n = a; dir > 0 ? n <= b : n >= b; n += dir) list.push(n);
+      // The numbers the census actually has on this street, so skipped and odd numbering is right.
+      const sameSide = (b - a) % 2 === 0;
+      const known = censusNumbers($('street').value.trim()).filter(s => {
+        const n = parseInt(s, 10);
+        return n >= Math.min(a, b) && n <= Math.max(a, b) && (!sameSide || n % 2 === Math.abs(a % 2));
+      });
+      if (known.length) list = [...new Set([String(a), ...known, String(b)])].sort((x, y) => (num(x) - num(y)) * (b < a ? -1 : 1));
+      else for (let n = a, dir = (b < a ? -1 : 1) * (sameSide ? 2 : 1); dir > 0 ? n <= b : n >= b; n += dir) list.push(n);
     }
     $('nums').value = list.join(', ');
     drawBlock();
   }
+  let streetList = null;
+  get('data/streets.json', {}).then(d => { streetList = Object.entries(d); if ($('from').value && $('to').value) fillNumbers(); });
+  function censusNumbers(street) {
+    if (!street || !streetList) return [];
+    const [, dir, name] = addrKey('1 ' + street).split('|');
+    return [...new Set(streetList.filter(([s]) => { const [, d, n] = addrKey('1 ' + s).split('|'); return n === name && (!dir || !d || d === dir); }).flatMap(([, v]) => v))];
+  }
   function planned() {
     const a = +$('from').value, b = +$('to').value, street = $('street').value.trim();
     if (ends.length < 2 || !a || !b || a === b || !street) return [];
-    const have = new Set(livePoints().map(s => String(s).toLowerCase()));
+    const placed = addressSet(livePoints()), have = new Set();   // skip addresses that already have a dot
     const out = [];
     for (const item of $('nums').value.split(/[,\n]+/).map(s => s.trim())) {
       const f = (num(item) - a) / (b - a), address = item + ' ' + street;
-      if (!(f >= 0 && f <= 1) || have.has(address.toLowerCase())) continue;
+      if (!(f >= 0 && f <= 1) || have.has(address.toLowerCase()) || placed(address)) continue;
       have.add(address.toLowerCase());
-      const at = nudged[address];  // dragged by hand, so no longer an estimate
-      out.push({ address, lat: +(at ? at.lat : ends[0].lat + (ends[1].lat - ends[0].lat) * f).toFixed(7), lng: +(at ? at.lng : ends[0].lng + (ends[1].lng - ends[0].lng) * f).toFixed(7), estimated: !at && f > 0 && f < 1 });
+      const lat = ends[0].lat + (ends[1].lat - ends[0].lat) * f, lng = ends[0].lng + (ends[1].lng - ends[0].lng) * f;
+      // Use the spot where the number was read off the sheet, if it is close to the line.
+      const key = addrKey(address), read = f > 0 && f < 1 && pending.find(p => addrKey(p.address) === key && metresTo([p.lat, p.lng], [lat, lng]) < 40);
+      const at = nudged[address] || read;  // dragged by hand or read off the sheet, so no longer an estimate
+      out.push({ address, lat: +(at ? at.lat : lat).toFixed(7), lng: +(at ? at.lng : lng).toFixed(7), estimated: !at && f > 0 && f < 1, end: f === 0 || f === 1 });
     }
     return out;
   }
@@ -641,12 +658,14 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   }
   function resetBlock() { ends = []; nudged = {}; $('from').value = $('to').value = $('nums').value = ''; drawBlock(); }
   $('from').oninput = $('to').oninput = fillNumbers;
-  $('street').oninput = $('nums').oninput = drawBlock;
+  $('street').oninput = fillNumbers;
+  $('nums').oninput = drawBlock;
   $('resetBlock').onclick = resetBlock;
   $('addBlock').onclick = () => {
-    const use = $('use').value.trim();
+    // A typed use is for the two end houses only; everything between is a dwelling.
+    const use = useOrDwelling();
     snapshot();
-    planned().forEach(p => added.push({ ...p, use }));
+    planned().forEach(({ end, ...p }) => added.push({ ...p, use: end ? use : 'Dwelling' }));
     resetBlock(); drawAdded();
   };
   document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = () => {

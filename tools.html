@@ -26,11 +26,11 @@
 </aside>
 <aside id="sideAnc" hidden>
   <div class="modes"><label><input type="radio" name="mode" value="block" checked> Fill a block side</label><label><input type="radio" name="mode" value="one"> One at a time</label></div>
-  <input id="use" type="text" list="uses" placeholder="Use, e.g. Dwelling"><datalist id="uses"></datalist>
+  <input id="use" type="text" list="uses" placeholder="Use: Dwelling unless you type another"><datalist id="uses"></datalist>
   <div id="blockBox">
     <input id="street" type="text" list="streets" placeholder="Street, e.g. Sacramento"><datalist id="streets"></datalist>
     <div class="pair"><input id="from" type="number" placeholder="First no."><input id="to" type="number" placeholder="Last no."></div>
-    <p class="note">Click the first house, then the last house, on one side of one block. Drag either end to adjust.</p>
+    <p class="note">Click the first house, then the last house, on one side of one block. The census numbers between them are filled in as dwellings. A use typed above goes on the two end houses only.</p>
     <p id="ends" class="note"></p>
     <label class="note">Numbers to place (delete any with no building, add any like 3012 1/2)</label>
     <textarea id="nums" rows="4"></textarea>
