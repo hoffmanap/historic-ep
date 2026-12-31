@@ -1,7 +1,7 @@
 // Census view of the atlas: year switch, color-by, category filters and summary figures.
 // data/census_<year>.json: addresses [label, lat, lon, placement]; households
 // [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers, occupation, residents, domestic workers], -1 = not recorded.
-function census(map, renderer, files, area) {
+function census(map, renderer, files, area, grouped) {
   const RAMP = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#0d366b'];
   const HUES = ['#2a78d6', '#eda100', '#1baf7a', '#4a3aa7'];
   const OCC_HUES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#6a4ce2', '#5f594f'];
@@ -99,10 +99,31 @@ function census(map, renderer, files, area) {
       '<table class="pop">' + lines + '</table><small>' + PLACE[a.place] + '</small>';
   }
 
+  // One grouped circle: the households of its addresses, split by the current color-by.
+  function describe(items) {
+    const rows = items.flatMap(it => it.rows), n = by.multi ? byCommunity(rows) : new Map();
+    if (!by.multi) rows.forEach(r => n.set(r[by.col], (n.get(r[by.col]) || 0) + 1));
+    const list = [...n].sort((a, b) => a[0] - b[0]), total = list.reduce((s, x) => s + x[1], 0);
+    const lines = [...list].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([i, k]) =>
+      '<span class="key" style="background:' + color(by, i, year) + '"></span>' + (i < 0 ? naName(by) : cats(by, year)[i]) + ' ' + share(k, total));
+    return {
+      parts: list.map(([i, k]) => [color(by, i, year), k]),
+      text: '<b>' + num(rows.length) + (rows.length === 1 ? ' household, ' : ' households, ') + num(people(rows)) + ' people</b><br>' + lines.join('<br>')
+    };
+  }
+
   function drawDots() {
     layer.clearLayers();
     if (!year) return;
     const filters = active(year);
+    if (grouped()) {
+      const items = data[year].at.map(a => {
+        const rows = a.rows.filter(r => passes(r, filters));
+        return { ll: a.ll, rows, size: people(rows) };
+      }).filter(it => it.size && area.has(it.ll));
+      groupDots(map, items, describe, renderer).forEach(m => layer.addLayer(m));
+      return;
+    }
     for (const a of data[year].at) {
       const rows = a.rows.filter(r => passes(r, filters));
       if (!rows.length || !area.has(a.ll)) continue;
@@ -221,7 +242,7 @@ function census(map, renderer, files, area) {
   map.on('moveend', panel);
 
   return {
-    layer, redraw,
+    layer, redraw, drawDots,
     setYear(y) {
       // 1900–1920 code race differently, so a race filter does not carry into or out of it.
       if (y && year && (y < 1930) !== (year < 1930)) { delete off.race; delete off.res; }

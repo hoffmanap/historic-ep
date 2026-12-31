@@ -52,3 +52,5 @@ table.pop th,table.pop td{vertical-align:top;padding:1px 6px 1px 0}
 .lasso button+button{border-top:1px solid #ccc}
 .lasso button[hidden]{display:none}
 .drawing,.drawing .leaflet-interactive{cursor:crosshair!important;touch-action:none}
+.group{margin-top:8px;font-size:13px}
+.key{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}

@@ -172,6 +172,50 @@ function focusArea(map, onChange) {
   };
 }
 
+// Grouping: below GROUP_BELOW the dots in each patch of the screen merge into one pie circle.
+const GROUP_BELOW = 17;
+const PieMarker = L.CircleMarker.extend({
+  _updatePath() {
+    const r = this._renderer;
+    if (!r._drawing || this._empty()) return;
+    const ctx = r._ctx, p = this._point, rad = Math.max(this._radius, 1), parts = this.options.parts;
+    const total = parts.reduce((s, x) => s + x[1], 0);
+    let from = -Math.PI / 2;
+    ctx.globalAlpha = .92;
+    for (const [color, n] of parts) {
+      const to = from + 2 * Math.PI * n / total;
+      ctx.beginPath();
+      if (n < total) ctx.moveTo(p.x, p.y);
+      ctx.arc(p.x, p.y, rad, from, to);
+      ctx.fillStyle = color; ctx.fill();
+      from = to;
+    }
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, 2 * Math.PI);
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+  }
+});
+// items: [{ ll, size, ... }]. Cells are fixed to the ground, so circles stay put while the map is dragged.
+// Each circle sits at the size-weighted middle of what is in it; its area follows its total size.
+function groupDots(map, items, describe, renderer) {
+  const CELL = 46, zoom = map.getZoom(), cells = new Map();
+  for (const it of items) {
+    const p = map.project(it.ll, zoom), k = Math.floor(p.x / CELL) + ',' + Math.floor(p.y / CELL);
+    let c = cells.get(k);
+    if (!c) cells.set(k, c = { items: [], size: 0, lat: 0, lng: 0 });
+    c.items.push(it); c.size += it.size; c.lat += it.ll.lat * it.size; c.lng += it.ll.lng * it.size;
+  }
+  const most = Math.max(1, ...[...cells.values()].map(c => c.size));
+  return [...cells.values()].map(c => {
+    const ll = L.latLng(c.lat / c.size, c.lng / c.size), { parts, text } = describe(c.items);
+    const m = new PieMarker(ll, { renderer, radius: 4 + 18 * Math.sqrt(c.size / most), parts });
+    m.bindTooltip(text + '<br><small>Click to zoom in</small>', { direction: 'top' });
+    m.on('click', () => map.setView(ll, Math.min(zoom + 2, GROUP_BELOW + 1)));
+    return m;
+  });
+}
+const share = (n, total) => { const p = 100 * n / total; return (p > 0 && p < 1 ? '<1' : Math.round(p)) + '%'; };
+
 function download(name, content, type) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type: type || 'application/json' }));

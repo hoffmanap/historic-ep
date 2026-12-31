@@ -10,6 +10,8 @@
   <div id="hits"></div>
   <h2>Show on the map</h2>
   <div id="modes" class="seg"></div>
+  <label class="use group"><input type="checkbox" id="group" checked>Group dots when zoomed out</label>
+  <p class="note" id="groupnote" hidden></p>
   <div id="census">
     <label class="field">Color dots by<select id="by"></select></label>
     <div id="chips"></div>
@@ -49,7 +51,9 @@
     document.querySelectorAll('.where').forEach(e => e.textContent = area.active ? 'in focus area' : 'in view');
     atlasCensus.redraw(); draw(); count();
   });
-  const atlasCensus = census(map, renderer, years, area);
+  const group = document.getElementById('group');
+  const grouped = () => group.checked && map.getZoom() < GROUP_BELOW;
+  const atlasCensus = census(map, renderer, years, area, grouped);
   const points = geo.features.map(f => {
     const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), g = useGroup(p.use);
     const m = L.circleMarker(ll, { renderer, radius: 5, color: '#fff', weight: 1, fillColor: USE_GROUPS[g][1], fillOpacity: .95 })
@@ -58,7 +62,35 @@
   });
   const dots = L.layerGroup().addTo(map);
   L.control.layers(bases, { 'Sanborn sheets': sheets.group, 'Address points': dots, 'Census dots': atlasCensus.layer }).addTo(map);
-  function draw() { dots.clearLayers(); mode === 'use' && points.forEach(p => off.has(p.g) || !area.has(p.ll) || dots.addLayer(p.m)); }
+  function describe(items) {
+    const n = USE_GROUPS.map(() => 0);
+    items.forEach(p => n[p.g]++);
+    const list = n.map((k, i) => [i, k]).filter(x => x[1]);
+    return {
+      parts: list.map(([i, k]) => [USE_GROUPS[i][1], k]),
+      text: '<b>' + items.length + (items.length === 1 ? ' address' : ' addresses') + '</b><br>' + [...list].sort((a, b) => b[1] - a[1]).slice(0, 4)
+        .map(([i, k]) => '<span class="key" style="background:' + USE_GROUPS[i][1] + '"></span>' + esc(USE_GROUPS[i][0]) + ' ' + share(k, items.length)).join('<br>')
+    };
+  }
+  function draw() {
+    dots.clearLayers();
+    if (mode !== 'use') return;
+    const shown = points.filter(p => !off.has(p.g) && area.has(p.ll));
+    if (grouped()) groupDots(map, shown.map(p => ({ ll: p.ll, g: p.g, size: 1 })), describe, renderer).forEach(m => dots.addLayer(m));
+    else shown.forEach(p => dots.addLayer(p.m));
+  }
+  // Redraw when grouping switches on or off, and on each zoom step while grouped.
+  let wasGrouped;
+  function regroup() {
+    const now = grouped();
+    if (now || now !== wasGrouped) { atlasCensus.drawDots(); draw(); }
+    wasGrouped = now;
+    const note = document.getElementById('groupnote');
+    note.hidden = !now;
+    note.textContent = 'Each circle pools one patch of the map. Slices show the mix, size shows ' + (mode === 'use' ? 'the number of addresses' : 'people') + '. Zoom in for single addresses.';
+  }
+  map.on('zoomend', regroup);
+  group.onchange = regroup;
   const legend = document.getElementById('legend');
   legend.innerHTML = USE_GROUPS.map((g, i) => '<label class="use"><input type="checkbox" checked data-i="' + i + '"><i style="background:' + g[1] + '"></i>' + esc(g[0]) + '<b></b></label>').join('');
   legend.onchange = e => { const i = +e.target.dataset.i; e.target.checked ? off.delete(i) : off.add(i); draw(); };
@@ -78,7 +110,7 @@
     const add = (p, note, show) => {
       const d = document.createElement('div'); d.className = 'hit';
       d.innerHTML = esc(p.address) + '<br><small>' + esc(note) + '</small>';
-      d.onclick = () => { show(); map.setView(p.ll, 19); p.m.openPopup(); };
+      d.onclick = () => { show(); map.setView(p.ll, 19, { animate: false }); p.m.openPopup(); };
       hits.appendChild(d);
     };
     points.filter(match).slice(0, 12).forEach(p => add(p, p.use, () => {
@@ -97,6 +129,7 @@
     document.getElementById('census').hidden = m === 'use';
     atlasCensus.setYear(m === 'use' ? null : +m);
     draw();
+    wasGrouped = undefined; regroup();
   }
   modes.onclick = e => e.target.dataset.m && setMode(e.target.dataset.m);
   map.fitBounds(L.latLngBounds(points.map(p => p.ll)).pad(.05));
