@@ -78,54 +78,95 @@ function inRing(ring, p) {
   return inside;
 }
 
-// Lasso: drag a shape on the map to limit dots and figures to a focus area.
+// Focus area: click to place corners of a polygon that limits dots and figures. The map still drags and zooms while drawing.
 function focusArea(map, onChange) {
-  let ring = null, shape = null, armed = false, pts = null, drawn = 0;
+  let ring = null, shape = null, armed = false, pts = [], drawn = 0, down = null;
   const box = map.getContainer();
   const ctl = L.control({ position: 'topleft' });
-  let draw, clear;
+  let draw, finish, back, clear;
   ctl.onAdd = () => {
     const d = L.DomUtil.create('div', 'leaflet-bar lasso');
-    draw = L.DomUtil.create('button', '', d); draw.type = 'button';
-    clear = L.DomUtil.create('button', '', d); clear.type = 'button'; clear.textContent = 'Clear area'; clear.hidden = true;
-    draw.onclick = () => arm(!armed);
-    clear.onclick = () => set(null);
+    const button = (text, fn) => {
+      const b = L.DomUtil.create('button', '', d);
+      b.type = 'button'; b.textContent = text; b.onclick = fn; b.hidden = true;
+      return b;
+    };
+    draw = button('', () => arm(!armed)); draw.hidden = false;
+    finish = button('Finish area', () => close());
+    back = button('Undo corner', () => undo());
+    clear = button('Clear area', () => set(null));
     L.DomEvent.disableClickPropagation(d);
-    arm(false);
+    label();
     return d;
   };
-  function arm(on) {
-    armed = on; pts = null;
-    draw.textContent = on ? 'Drag to circle an area (cancel)' : 'Draw focus area';
-    box.classList.toggle('drawing', on);
-    for (const h of ['dragging', 'touchZoom', 'doubleClickZoom', 'boxZoom']) map[h] && map[h][on ? 'disable' : 'enable']();
-  }
-  const remove = () => { shape && map.removeLayer(shape); shape = null; };
   const style = { color: '#111', weight: 2.5, dashArray: '6 4', fillOpacity: .04, interactive: false };
+  const remove = () => { shape && map.removeLayer(shape); shape = null; };
+  function label() {
+    draw.textContent = armed ? 'Cancel drawing' : 'Draw focus area';
+    finish.hidden = back.hidden = !armed;
+    finish.disabled = pts.length < 3; back.disabled = !pts.length;
+    clear.hidden = armed || !ring;
+  }
+  // The outline so far, with a dot on each corner; clicking the first (white) dot closes it.
+  function sketch(cursor) {
+    remove();
+    if (!pts.length) return;
+    shape = L.layerGroup().addTo(map);
+    L.polyline(cursor ? pts.concat(cursor) : pts, style).addTo(shape);
+    pts.forEach((p, i) => L.circleMarker(p, { radius: i ? 4 : 7, color: '#111', weight: 2, fillColor: i ? '#111' : '#fff', fillOpacity: 1, interactive: false }).addTo(shape));
+  }
+  function arm(on) {
+    armed = on; pts = [];
+    box.classList.toggle('drawing', on);
+    map.doubleClickZoom[on ? 'disable' : 'enable']();
+    remove();
+    if (!on && ring) shape = L.polygon(ring, style).addTo(map);
+    label();
+  }
   function set(next) {
-    remove(); ring = next; clear.hidden = !ring;
-    if (ring) shape = L.polygon(ring, style).addTo(map);
+    ring = next;
+    arm(false);
     onChange();
   }
-  ctl.addTo(map);
-  box.addEventListener('pointerdown', e => {
-    if (!armed || e.button > 0 || e.target.closest('.leaflet-control')) return;
-    e.preventDefault(); box.setPointerCapture(e.pointerId);
-    remove(); pts = [map.mouseEventToLatLng(e)];
-    shape = L.polyline(pts, style).addTo(map);
-  });
-  box.addEventListener('pointermove', e => { if (pts) { pts.push(map.mouseEventToLatLng(e)); shape.setLatLngs(pts); } });
-  box.addEventListener('pointerup', () => {
-    if (!pts) return;
-    const done = pts; remove(); arm(false);
+  function close() {
+    if (pts.length < 3) return;
     drawn = Date.now();
-    set(done.length > 4 ? done : ring);
+    set(pts);
+  }
+  function undo() { pts.pop(); sketch(); label(); }
+  ctl.addTo(map);
+  const onControl = e => e.target.closest('.leaflet-control');
+  const near = (p, q, px) => map.latLngToContainerPoint(p).distanceTo(map.latLngToContainerPoint(q)) <= px;
+  box.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; }, true);
+  // Caught before the map and its dots see it, so placing a corner never opens a popup or adds a point.
+  box.addEventListener('click', e => {
+    if (!armed || onControl(e)) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; // that was a map drag
+    const p = map.mouseEventToLatLng(e);
+    if (pts.length > 2 && near(p, pts[0], 12)) return close();
+    if (pts.length && near(p, pts[pts.length - 1], 5)) return; // second half of a double click
+    pts.push(p); sketch(); label();
+  }, true);
+  box.addEventListener('dblclick', e => {
+    if (!armed || onControl(e)) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    close();
+  }, true);
+  box.addEventListener('pointermove', e => {
+    if (armed && pts.length && !e.buttons && e.pointerType === 'mouse') sketch(map.mouseEventToLatLng(e));
+  });
+  document.addEventListener('keydown', e => {
+    if (!armed || e.target.closest('input, textarea')) return;
+    if (e.key === 'Enter') { e.preventDefault(); close(); }
+    else if (e.key === 'Backspace') { e.preventDefault(); undo(); }
+    else if (e.key === 'Escape') arm(false);
   });
   return {
     set,
     get active() { return !!ring; },
     get ring() { return ring; },
-    // True while drawing, and just after, so the map's own click handler can ignore the drag.
+    // True while drawing, and just after, so the map's own click handler can ignore those clicks.
     get busy() { return armed || Date.now() - drawn < 400; },
     has: p => !ring || inRing(ring, p)
   };

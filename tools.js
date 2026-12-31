@@ -564,7 +564,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     let start = null, rect = null;
     const el = anc.getContainer();
     el.addEventListener('pointerdown', e => {
-      if (!deleting || e.button || e.target.closest('.leaflet-control, .leaflet-popup, .leaflet-marker-icon')) return;
+      if (!deleting || (area && area.busy) || e.button || e.target.closest('.leaflet-control, .leaflet-popup, .leaflet-marker-icon')) return;
       start = anc.mouseEventToLatLng(e);
       el.setPointerCapture(e.pointerId);
     });
