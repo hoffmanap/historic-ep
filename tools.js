@@ -186,6 +186,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   // that must not be placed by estimate again.
   let del = store.get('eps-del', { ids: [], removed: [] }), deleting = false;
   del.rejected = del.rejected || [];
+  del.done = del.done || [];   // outlines of finished areas, [[lat, lng], ...]
   const history = [];
   const snapshot = () => history.push(JSON.stringify({ del, added, edits })) > 100 && history.shift();
   const keyParts = a => { const [n, dir, street] = addrKey(a).split('|'); return { full: addrKey(a), base: n + '|' + street, dir }; };
@@ -217,6 +218,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   }
   function redraw() {
     store.set('eps-del', del);
+    drawDone();
     old.clearLayers();
     geo.features.filter(f => !gone(f)).forEach(drawOld);
     estLayer.clearLayers(); shownEst.clear();
@@ -266,6 +268,8 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     del.ids = del.ids.filter(id => ids.has(id));
     const published0 = new Set(geo.removed || []);
     del.removed = del.removed.filter(a => !published0.has(a));
+    const areas0 = new Set((geo.areas || []).map(r => r.map(([lng, lat]) => lat + ',' + lng).join(';')));
+    del.done = del.done.filter(r => !areas0.has(r.join(';')));
     old = L.layerGroup().addTo(anc);
     geo.features.filter(f => !gone(f)).forEach(drawOld);
     // Saved points that have since been published would otherwise be added twice.
@@ -279,8 +283,8 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     anc.on('moveend', drawSug);
     $('showSug').onchange = $('showAsk').onchange = () => { drawSug(); drawEst(); };
     $('acceptSug').onclick = acceptInView;
-    $('nextSug').onclick = () => jump(pending);
-    $('nextAsk').onclick = () => jump(unsure);
+    $('nextSug').onclick = () => jump(inScope(pending));
+    $('nextAsk').onclick = () => jump(inScope(unsure));
     loadDetected();
     $('showRough').onchange = drawEst;
     $('delMode').onclick = () => setDeleting(!deleting);
@@ -295,8 +299,25 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     });
     boxDelete();
     ghost = L.layerGroup().addTo(anc);
+    area = focusArea(anc, () => {
+      store.set('eps-area', area.ring && area.ring.map(p => [+p.lat.toFixed(7), +p.lng.toFixed(7)]));
+      $('areaDone').disabled = !area.active;
+      if (area.active) setDeleting(false);
+      drawSug(); drawEst();
+    });
+    doneLayer = L.layerGroup().addTo(anc);
+    drawDone();
+    const saved = store.get('eps-area', null);
+    if (saved) area.set(saved.map(p => L.latLng(p)));
+    $('areaDone').onclick = () => {
+      snapshot();
+      del.done.push(area.ring.map(p => [+p.lat.toFixed(7), +p.lng.toFixed(7)]));
+      store.set('eps-del', del);
+      drawDone(); area.set(null);
+      $('undo').disabled = false;
+    };
     anc.on('click', e => {
-      if (deleting) return;
+      if (deleting || area.busy) return;
       if (mode() === 'block') {
         if (ends.length < 2) { ends.push(e.latlng); drawBlock(); }
         return;
@@ -345,7 +366,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   }
   function drawEst() {
     if (!estLayer) return;
-    const used = addressSet(livePoints().concat($('showSug').checked ? pending.map(p => p.address) : [])), removed = addressSet((geo.removed || []).concat(del.removed));
+    const used = addressSet(livePoints().concat($('showSug').checked ? inScope(pending).map(p => p.address) : [])), removed = addressSet((geo.removed || []).concat(del.removed));
     const near = anc.getZoom() >= 18, view = anc.getBounds().pad(.3);
     for (const s of spots) {
       const left = s.all.filter(p => !used(p.address) && !removed(p.address));
@@ -454,6 +475,19 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   const passToBlock = m => m.on('click', e => {
     if (!deleting && mode() === 'block' && ends.length < 2 && $('street').value.trim() && $('from').value && $('to').value) { m.closePopup(); ends.push(e.latlng); drawBlock(); }
   });
+  // Suggestions are worked inside the focus area, if one is drawn, and never inside a finished one.
+  let area = null, doneLayer = null;
+  const doneRings = () => (geo.areas || []).map(r => r.map(([lng, lat]) => [lat, lng])).concat(del.done);
+  const inScope = list => {
+    const done = doneRings().map(r => r.map(p => L.latLng(p)));
+    return list.filter(p => (!area || area.has(L.latLng(p.lat, p.lng))) && !done.some(r => inRing(r, p)));
+  };
+  function drawDone() {
+    if (!doneLayer) return;
+    doneLayer.clearLayers();
+    doneRings().forEach(r => L.polygon(r, { color: '#2e7d32', weight: 1.5, fillOpacity: .12, interactive: false }).addTo(doneLayer));
+    $('doneCount').textContent = doneRings().length ? doneRings().length + ' finished, shaded green.' : '';
+  }
   // Markers are kept while unchanged, so a redraw (a popup panning the map) does not close an open popup.
   const shownSug = new Map(), shownAsk = new Map();
   function sync(layer, shown, items, keyOf, make) {
@@ -463,9 +497,10 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   }
   function drawSug() {
     if (!sugLayer) return;
-    $('sugCount').textContent = found ? pending.length + ' suggestions waiting, ' + unsure.length + ' numbers need a street.' : 'No suggestions loaded.';
+    const sugs = inScope(pending), asks = inScope(unsure);
+    $('sugCount').textContent = found ? sugs.length + (sugs.length === 1 ? ' suggestion' : ' suggestions') + ' waiting, ' + asks.length + (asks.length === 1 ? ' number needs' : ' numbers need') + ' a street' + (area && area.active ? ' in this area.' : '.') : 'No suggestions loaded.';
     const view = anc.getBounds().pad(.3), near = !!found && anc.getZoom() >= 17;
-    sync(sugLayer, shownSug, near && $('showSug').checked ? pending.filter(p => view.contains([p.lat, p.lng])) : [], p => [p.address, p.lat, p.lng].join(), p => {
+    sync(sugLayer, shownSug, near && $('showSug').checked ? sugs.filter(p => view.contains([p.lat, p.lng])) : [], p => [p.address, p.lat, p.lng].join(), p => {
       const m = L.marker([p.lat, p.lng], { icon: dot(found.flag.has(p.address) ? 'sug check' : 'sug'), draggable: true }).bindTooltip(esc(p.address))
         .on('dragend', e => accept(p.address, useFor(p.address) || useOrDwelling(), e.target.getLatLng()));
       m.bindPopup(() => {
@@ -479,7 +514,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
       passToBlock(m);
       return deletable(m, { kind: 'sug', address: p.address });
     });
-    sync(askLayer, shownAsk, near && $('showAsk').checked && anc.getZoom() >= 18 ? unsure.filter(w => view.contains([w.lat, w.lng])) : [], w => [w.lat, w.lng, ...w.options].join(), w => {
+    sync(askLayer, shownAsk, near && $('showAsk').checked && anc.getZoom() >= 18 ? asks.filter(w => view.contains([w.lat, w.lng])) : [], w => [w.lat, w.lng, ...w.options].join(), w => {
       const m = L.marker([w.lat, w.lng], { icon: dot('ask') }).bindTooltip('Which street? ' + esc(w.options[0].split(' ')[0]));
       m.bindPopup(() => {
         const box = document.createElement('form');
@@ -494,7 +529,7 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
   }
   function acceptInView() {
     const view = anc.getBounds();
-    const list = pending.filter(p => view.contains([p.lat, p.lng]) && !found.flag.has(p.address));
+    const list = inScope(pending).filter(p => view.contains([p.lat, p.lng]) && !found.flag.has(p.address));
     if (anc.getZoom() < 18) return alert('Zoom in to one or two blocks first, so you can see what you are accepting.');
     if (!list.length || !confirm('Accept ' + list.length + ' suggestions on screen as Dwelling? Undo brings them back.')) return;
     snapshot();
@@ -647,7 +682,8 @@ const apply = (t, u, v) => [t.A * u + t.B * v + t.C, t.D * u + t.E * v + t.F];
     if (p.address !== f.properties.address) p.was = f.properties.was || f.properties.address;
     return { ...f, geometry: at ? { type: 'Point', coordinates: at } : f.geometry, properties: p };
   }).concat(added.map(p =>
-    ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use, added: true, ...(p.estimated && { estimated: true }) } }))), removed: removedOut(), rejected: [...new Set((geo.rejected || []).concat(del.rejected))] }));
+    ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { address: p.address, use: p.use, added: true, ...(p.estimated && { estimated: true }) } }))), removed: removedOut(), rejected: [...new Set((geo.rejected || []).concat(del.rejected))],
+    areas: doneRings().map(r => r.map(([lat, lng]) => [lng, lat])), focus: area && area.ring ? area.ring.map(p => [+p.lng.toFixed(7), +p.lat.toFixed(7)]) : null }));
   // An address that has a point again is no longer "removed".
   const removedOut = () => { const has = addressSet(livePoints()); return [...new Set((geo.removed || []).concat(del.removed))].filter(a => !has(a)); };
   const cell = s => { s = String(s); if (/^[=+\-@]/.test(s) && isNaN(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };

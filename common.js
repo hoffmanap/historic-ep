@@ -69,9 +69,18 @@ function sheetLayer(map, manifest, getOpacity) {
   };
 }
 
+function inRing(ring, p) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a.lat > p.lat) !== (b.lat > p.lat) && p.lng < (b.lng - a.lng) * (p.lat - a.lat) / (b.lat - a.lat) + a.lng) inside = !inside;
+  }
+  return inside;
+}
+
 // Lasso: drag a shape on the map to limit dots and figures to a focus area.
 function focusArea(map, onChange) {
-  let ring = null, shape = null, armed = false, pts = null;
+  let ring = null, shape = null, armed = false, pts = null, drawn = 0;
   const box = map.getContainer();
   const ctl = L.control({ position: 'topleft' });
   let draw, clear;
@@ -80,7 +89,7 @@ function focusArea(map, onChange) {
     draw = L.DomUtil.create('button', '', d); draw.type = 'button';
     clear = L.DomUtil.create('button', '', d); clear.type = 'button'; clear.textContent = 'Clear area'; clear.hidden = true;
     draw.onclick = () => arm(!armed);
-    clear.onclick = () => { remove(); ring = null; clear.hidden = true; onChange(); };
+    clear.onclick = () => set(null);
     L.DomEvent.disableClickPropagation(d);
     arm(false);
     return d;
@@ -93,6 +102,11 @@ function focusArea(map, onChange) {
   }
   const remove = () => { shape && map.removeLayer(shape); shape = null; };
   const style = { color: '#111', weight: 2.5, dashArray: '6 4', fillOpacity: .04, interactive: false };
+  function set(next) {
+    remove(); ring = next; clear.hidden = !ring;
+    if (ring) shape = L.polygon(ring, style).addTo(map);
+    onChange();
+  }
   ctl.addTo(map);
   box.addEventListener('pointerdown', e => {
     if (!armed || e.button > 0 || e.target.closest('.leaflet-control')) return;
@@ -104,21 +118,16 @@ function focusArea(map, onChange) {
   box.addEventListener('pointerup', () => {
     if (!pts) return;
     const done = pts; remove(); arm(false);
-    if (done.length > 4) { ring = done; clear.hidden = false; }
-    if (ring) shape = L.polygon(ring, style).addTo(map);
-    onChange();
+    drawn = Date.now();
+    set(done.length > 4 ? done : ring);
   });
   return {
+    set,
     get active() { return !!ring; },
-    has(p) {
-      if (!ring) return true;
-      let inside = false;
-      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const a = ring[i], b = ring[j];
-        if ((a.lat > p.lat) !== (b.lat > p.lat) && p.lng < (b.lng - a.lng) * (p.lat - a.lat) / (b.lat - a.lat) + a.lng) inside = !inside;
-      }
-      return inside;
-    }
+    get ring() { return ring; },
+    // True while drawing, and just after, so the map's own click handler can ignore the drag.
+    get busy() { return armed || Date.now() - drawn < 400; },
+    has: p => !ring || inRing(ring, p)
   };
 }
 
