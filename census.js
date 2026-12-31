@@ -30,7 +30,10 @@ function census(map, renderer, files, area) {
     { id: 'occ', col: 10, name: 'Occupation of head', colors: OCC_HUES, years: [1940],
       cats: ['Professional & managerial', 'Clerical & sales', 'Skilled trades', 'Factory & transport operatives', 'Domestic & other service', 'Farm & other laborers', 'None reported or unclear'] },
     { id: 'lodger', col: 9, name: 'Roomers, boarders & lodgers', cats: ['None', 'At least one'], colors: HUES, years: [1930, 1940] },
-    { id: 'domestic', col: 12, name: 'Live-in domestic workers', cats: ['None', 'At least one'], colors: HUES, years: [1930, 1940] }
+    { id: 'domestic', col: 12, name: 'Live-in domestic workers', cats: ['None', 'At least one'], colors: HUES, years: [1930, 1940] },
+    { id: 'multigen', col: 13, name: 'Multigenerational (3+ generations)', cats: ['No', 'Yes'], colors: HUES, years: [1930, 1940] },
+    { id: 'kin', col: 14, name: 'Doubled up with relatives', cats: ['Head, spouse and children only', 'Other relatives living in'], colors: HUES, years: [1930, 1940] },
+    { id: 'building', col: 15, name: 'Households in the building', cats: ['1 household', '2–4', '5–9', '10 or more'], colors: RAMP, years: YEARS }
   ];
   const PLACE = ['On a Sanborn address point.', 'Spaced between two address points.', 'Located from the 1930 census file.', 'Estimated between two 1930 addresses.'];
   const data = {};
@@ -123,6 +126,10 @@ function census(map, renderer, files, area) {
       const p = 100 * known.filter(r => r[col] === value).length / known.length;
       return (p > 0 && p < 1 ? p.toFixed(1) : Math.round(p)) + '%';
     };
+    const sharing = () => {
+      const known = rows.filter(r => r[15] >= 0);
+      return known.length ? Math.round(100 * known.filter(r => r[15] > 0).length / known.length) + '%' : '–';
+    };
     const median = (id) => {
       const v = VARS.find(x => x.id === id), x = rows.map(r => r[v.col]).filter(i => i >= 0).sort((a, b) => a - b);
       return x.length ? label(v, y, x[Math.floor(x.length / 2)]) : '–';
@@ -139,6 +146,9 @@ function census(map, renderer, files, area) {
       }),
       ['With lodgers', has('lodger') ? share(9, 1) : '–'],
       ['With domestic workers', has('domestic') ? share(12, 1) : '–'],
+      ['Multigenerational', has('multigen') ? share(13, 1) : '–'],
+      ['Other relatives living in', has('kin') ? share(14, 1) : '–'],
+      ['Sharing a building', sharing()],
       ['Median rent', has('rent') ? median('rent') : '–'],
       ['Median wages', has('wage') ? median('wage') : '–']
     ];

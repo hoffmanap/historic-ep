@@ -339,13 +339,16 @@ def community(h):
 def households(d, year):
     """One row per household: address, size and category codes (-1 = not recorded)."""
     rows = []
+    # Households recorded under the same dwelling (building) number in the same enumeration district.
+    sharing = d.drop_duplicates('B_hh').groupby(['B_ed', 'B_dwell']).size().to_dict()
     for _, g in d.groupby('B_hh', sort=False):
         g = g.sort_values('B_head', ascending=False)
         h = next((g.iloc[i] for i in range(len(g)) if g.iloc[i].B_head == '1'), g.iloc[0])
         addr = census_address(h)
         n = len(g)
         size = band(n, [2, 4, 6, 9])
-        race = bpl = ten = rent = value = wage = lodger = occ = domestic = -1
+        race = bpl = ten = rent = value = wage = lodger = occ = domestic = multigen = kin = -1
+        building = band(sharing[h.B_ed, h.B_dwell], [2, 5, 10]) if (h.B_ed, h.B_dwell) in sharing else -1
         if year < 1930:
             race = {'1': 0, '2': 1, '3': 2}.get(h.B_race, -1)
         else:
@@ -363,6 +366,12 @@ def households(d, year):
                 # IPUMS detailed relationship: roomers, boarders, lodgers and tenants; live-in domestic workers.
                 lodger = int(g.related.isin([1201, 1202, 1203, 1204, 1205, 1240, 1241]).any())
                 domestic = int(g.related.isin([1211, 1212, 1213, 1214, 1215, 1216, 1251]).any())
+                # Relatives beyond the head, spouse and children; three or more generations by relationship to the head.
+                rel = g.relate.dropna()
+                kin = int(rel.between(4, 10).any())
+                steps = {1: 0, 2: 0, 7: 0, 8: 0, 3: -1, 4: -1, 9: -2, 5: 1, 6: 1}
+                gens = {steps[r] for r in rel if r in steps} | ({2} if g.related.between(1011, 1013).any() else set())
+                multigen = int(len(gens) >= 3)
                 if year == 1940:
                     w = g.incwage[g.incwage < 999998]
                     if len(w):
@@ -373,7 +382,7 @@ def households(d, year):
         else:
             codes = [community(p) if pd.notna(p.hispan) else None for p in g.itertuples()]
         residents = [v for code, k in sorted(collections.Counter(c for c in codes if c is not None).items()) for v in (code, k)]
-        rows.append((addr, [n, size, race, bpl, ten, rent, value, wage, lodger, occ, residents, domestic]))
+        rows.append((addr, [n, size, race, bpl, ten, rent, value, wage, lodger, occ, residents, domestic, multigen, kin, building]))
     return rows
 
 
