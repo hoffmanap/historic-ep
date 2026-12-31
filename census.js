@@ -1,6 +1,6 @@
 // Census view of the atlas: year switch, color-by, category filters and summary figures.
 // data/census_<year>.json: addresses [label, lat, lon, placement]; households
-// [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers, occupation, residents], -1 = not recorded.
+// [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers, occupation, residents, domestic workers], -1 = not recorded.
 function census(map, renderer, files, area) {
   const RAMP = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#0d366b'];
   const HUES = ['#2a78d6', '#eda100', '#1baf7a', '#4a3aa7'];
@@ -29,7 +29,8 @@ function census(map, renderer, files, area) {
     { id: 'wage', col: 8, name: 'Household wages, 1939', cats: ['None', '$1–499', '$500–999', '$1,000–1,999', '$2,000 or more'], colors: RAMP, years: [1940] },
     { id: 'occ', col: 10, name: 'Occupation of head', colors: OCC_HUES, years: [1940],
       cats: ['Professional & managerial', 'Clerical & sales', 'Skilled trades', 'Factory & transport operatives', 'Domestic & other service', 'Farm & other laborers', 'None reported or unclear'] },
-    { id: 'lodger', col: 9, name: 'Lodgers or other non-relatives', cats: ['None', 'At least one'], colors: HUES, years: [1930, 1940] }
+    { id: 'lodger', col: 9, name: 'Roomers, boarders & lodgers', cats: ['None', 'At least one'], colors: HUES, years: [1930, 1940] },
+    { id: 'domestic', col: 12, name: 'Live-in domestic workers', cats: ['None', 'At least one'], colors: HUES, years: [1930, 1940] }
   ];
   const PLACE = ['On a Sanborn address point.', 'Spaced between two address points.', 'Located from the 1930 census file.', 'Estimated between two 1930 addresses.'];
   const data = {};
@@ -137,6 +138,7 @@ function census(map, renderer, files, area) {
         return [k + ' residents', y < 1930 || !all ? '–' : num(n.get(i) || 0)];
       }),
       ['With lodgers', has('lodger') ? share(9, 1) : '–'],
+      ['With domestic workers', has('domestic') ? share(12, 1) : '–'],
       ['Median rent', has('rent') ? median('rent') : '–'],
       ['Median wages', has('wage') ? median('wage') : '–']
     ];

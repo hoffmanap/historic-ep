@@ -132,7 +132,7 @@ def band(value, edges):
 
 def read_ipums(path):
     spec = {'year': (1, 4), 'ownershp': (65, 65), 'rent': (68, 71), 'rent30': (72, 75), 'valueh': (76, 82),
-            'relate': (97, 98), 'race': (103, 103), 'hispan': (107, 107), 'bpl': (111, 113),
+            'relate': (97, 98), 'related': (99, 102), 'race': (103, 103), 'hispan': (107, 107), 'bpl': (111, 113),
             'occ': (119, 122),
             'incwage': (123, 128), 'histid': (131, 166)}
     d = pd.read_fwf(path, compression='gzip', header=None, names=list(spec), dtype={'histid': str},
@@ -345,7 +345,7 @@ def households(d, year):
         addr = census_address(h)
         n = len(g)
         size = band(n, [2, 4, 6, 9])
-        race = bpl = ten = rent = value = wage = lodger = occ = -1
+        race = bpl = ten = rent = value = wage = lodger = occ = domestic = -1
         if year < 1930:
             race = {'1': 0, '2': 1, '3': 2}.get(h.B_race, -1)
         else:
@@ -360,7 +360,9 @@ def households(d, year):
                     rent = band(r, [10, 20, 30, 50])
                 if ten == 0 and 0 < h.valueh < 9999998:
                     value = band(h.valueh, [2000, 3500, 5000, 7500])
-                lodger = int((g.relate == 12).any())
+                # IPUMS detailed relationship: roomers, boarders, lodgers and tenants; live-in domestic workers.
+                lodger = int(g.related.isin([1201, 1202, 1203, 1204, 1205, 1240, 1241]).any())
+                domestic = int(g.related.isin([1211, 1212, 1213, 1214, 1215, 1216, 1251]).any())
                 if year == 1940:
                     w = g.incwage[g.incwage < 999998]
                     if len(w):
@@ -371,7 +373,7 @@ def households(d, year):
         else:
             codes = [community(p) if pd.notna(p.hispan) else None for p in g.itertuples()]
         residents = [v for code, k in sorted(collections.Counter(c for c in codes if c is not None).items()) for v in (code, k)]
-        rows.append((addr, [n, size, race, bpl, ten, rent, value, wage, lodger, occ, residents]))
+        rows.append((addr, [n, size, race, bpl, ten, rent, value, wage, lodger, occ, residents, domestic]))
     return rows
 
 
