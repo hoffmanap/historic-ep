@@ -24,7 +24,7 @@ DIRS = {'n': 'n', 's': 's', 'e': 'e', 'w': 'w', 'north': 'n', 'south': 's', 'eas
 ALIASES = {'saintvrain': 'stvrain', 'sainturain': 'stvrain', 'saintvarin': 'stvrain', 'saintvarine': 'stvrain',
            'saintveain': 'stvrain', 'yandall': 'yandell', 'riveria': 'rivera', 'happer': 'harper', 'gramma': 'grama',
            'aryona': 'arizona', 'missiouri': 'missouri', 'maggoffin': 'magoffin', 'magofin': 'magoffin',
-           'sanantonia': 'sanantonio', 'alemeda': 'alameda'}
+           'sanantonia': 'sanantonio', 'alemeda': 'alameda', 'nobile': 'noble'}
 MAX_GAP = 250  # metres between the two anchors used to space addresses
 
 
