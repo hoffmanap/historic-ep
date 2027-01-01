@@ -110,6 +110,10 @@ for c in contours:
     n = sum(cv2.pointPolygonTest(c, (float(a), float(b)), True) > -8 for a, b in near)
     if n < 2:
         continue
+    one = np.zeros((h + 60, w + 60), np.uint8)       # close narrow notches, one block at a time so none merge
+    cv2.drawContours(one, [c - (x - 30, y - 30)], -1, 255, -1)
+    one = cv2.morphologyEx(one, cv2.MORPH_CLOSE, disk(14.0))
+    c = max(cv2.findContours(one, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], key=cv2.contourArea) + (x - 30, y - 30)
     ring = cv2.approxPolyDP(c, SIMPLIFY / 0.6, True)[:, 0]
     if len(ring) < 3:
         continue
