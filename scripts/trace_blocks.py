@@ -116,6 +116,23 @@ for c in contours:
     ll = [[round(v, 6) for v in unmerc(x0 + a * STEP, y1 - b * STEP)] for a, b in ring]
     out.append({'type': 'Feature', 'properties': {'area': round(area), 'points': int(n)},
                 'geometry': {'type': 'Polygon', 'coordinates': [ll + ll[:1]]}})
+# Blocks marked by eye where tracing came out distorted (lon/lat rings). They replace any traced shape on the same ground.
+to_grid = lambda ring: np.int32(np.stack(px(np.array([merc(b, a) for a, b in ring])), 1))
+drawn = json.load(open('scripts/drawn_blocks.json'))
+mine = np.zeros((H, W), np.uint8)
+for ring in drawn:
+    cv2.fillPoly(mine, [to_grid(ring)], 255)
+def replaced(f):
+    m = np.zeros((H, W), np.uint8)
+    cv2.fillPoly(m, [to_grid(f['geometry']['coordinates'][0])], 1)
+    return mine[m > 0].mean() > 255 * 0.2
+out = [f for f in out if not replaced(f)]
+for ring in drawn:
+    c = to_grid(ring[:-1])
+    n = int(sum(cv2.pointPolygonTest(c, (float(a), float(b)), True) > -8 for a, b in grid))
+    if n:
+        out.append({'type': 'Feature', 'properties': {'area': round(cv2.contourArea(c) * 0.36), 'points': n},
+                    'geometry': {'type': 'Polygon', 'coordinates': [ring]}})
 json.dump({'type': 'FeatureCollection', 'features': out}, open('data/blocks.geojson', 'w'), separators=(',', ':'))
 
 inside = np.zeros(len(pts), bool)
