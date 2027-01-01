@@ -61,7 +61,7 @@
   const points = geo.features.map(f => {
     const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), g = useGroup(p.use);
     const m = L.circleMarker(ll, { renderer, radius: 5, color: '#fff', weight: 1, fillColor: USE_GROUPS[g][1], fillOpacity: .95 })
-      .bindPopup(() => '<b>' + esc(p.address || 'No address recorded') + '</b><br>' + esc(p.use || 'Use not recorded') + atlasCensus.summary(p.address) + (p.estimated ? '<br><small>Location estimated between two anchored addresses.</small>' : ''));
+      .bindPopup(() => '<b>' + esc(p.address || 'No address recorded') + '</b><br>' + esc(p.use || 'Use not recorded') + atlasCensus.summary(p.address) + (p.estimated ? '<br><small>Location estimated between two anchored addresses.</small>' : '') + (p.inferred ? '<br><small>House number inferred from the street sequence; it is not printed on the map.</small>' : ''));
     return { ...p, ll, g, m };
   });
   const dots = L.layerGroup().addTo(map);
