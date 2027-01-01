@@ -216,6 +216,81 @@ function groupDots(map, items, describe, renderer) {
 }
 const share = (n, total) => { const p = 100 * n / total; return (p > 0 && p < 1 ? '<1' : Math.round(p)) + '%'; };
 
+// City blocks traced from the sheets, filled with bands whose widths follow the shares.
+const SplitPolygon = L.Polygon.extend({
+  _updatePath() {
+    const r = this._renderer, ring = this._parts && this._parts[0];
+    if (!r._drawing || !ring || ring.length < 3) return;
+    const ctx = r._ctx;
+    // Bands cut across the block's longest edge, so each slice reads as a stretch of the block.
+    let ux = 1, uy = 0, best = 0;
+    ring.forEach((p, i) => {
+      const q = ring[(i + 1) % ring.length], d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (d > best) { best = d; ux = (q.x - p.x) / d; uy = (q.y - p.y) / d; }
+    });
+    if (ux < 0 || (ux === 0 && uy < 0)) { ux = -ux; uy = -uy; }
+    const along = ring.map(p => p.x * ux + p.y * uy), across = ring.map(p => p.y * ux - p.x * uy);
+    const a = Math.min(...along), b = Math.max(...along), c = Math.min(...across) - 1, d = Math.max(...across) + 1;
+    const path = () => { ctx.beginPath(); ring.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p.x, p.y)); ctx.closePath(); };
+    const at = (s, t) => [s * ux - t * uy, s * uy + t * ux];
+    const total = this.options.parts.reduce((s, x) => s + x[1], 0);
+    ctx.save(); path(); ctx.clip(); ctx.globalAlpha = .9;
+    let from = a;
+    for (const [color, n] of this.options.parts) {
+      const to = from + (b - a) * n / total;
+      ctx.beginPath(); ctx.moveTo(...at(from, c)); ctx.lineTo(...at(to, c)); ctx.lineTo(...at(to, d)); ctx.lineTo(...at(from, d)); ctx.closePath();
+      ctx.fillStyle = color; ctx.fill();
+      from = to;
+    }
+    ctx.restore();
+    path(); ctx.strokeStyle = '#222'; ctx.lineWidth = 1; ctx.stroke();
+  }
+});
+function blockIndex(map, geo) {
+  const blocks = geo.features.map(f => {
+    const ring = f.geometry.coordinates[0].slice(0, -1).map(c => L.latLng(c[1], c[0]));
+    return { ring, bounds: L.latLngBounds(ring).pad(.15) };
+  });
+  const found = new Map();
+  // Metres from a point to a block's edge, for dots that sit just outside the outline.
+  const gap = (p, ring) => Math.min(...ring.map((a, i) => {
+    const b = ring[(i + 1) % ring.length], k = 111320, w = k * Math.cos(p.lat * Math.PI / 180);
+    const ax = (a.lng - p.lng) * w, ay = (a.lat - p.lat) * k, dx = (b.lng - a.lng) * w, dy = (b.lat - a.lat) * k;
+    const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(ax + t * dx, ay + t * dy);
+  }));
+  function blockOf(p) {
+    const key = p.lat + ',' + p.lng;
+    if (!found.has(key)) {
+      const near = blocks.filter(b => b.bounds.contains(p));
+      let hit = near.find(b => inRing(b.ring, p));
+      if (!hit) hit = near.map(b => [gap(p, b.ring), b]).filter(x => x[0] < 12).sort((x, y) => x[0] - y[0]).map(x => x[1])[0];
+      found.set(key, hit || null);
+    }
+    return found.get(key);
+  }
+  return {
+    // One filled shape per block that has items; `loose` are the items outside every traced block.
+    draw(items, describe, renderer) {
+      const inside = new Map(), loose = [];
+      items.forEach(it => {
+        const b = blockOf(it.ll);
+        if (!b) return loose.push(it);
+        if (!inside.has(b)) inside.set(b, []);
+        inside.get(b).push(it);
+      });
+      const layers = [...inside].map(([b, list]) => {
+        const { parts, text } = describe(list);
+        const m = new SplitPolygon(b.ring, { renderer, parts, weight: 1 });
+        m.bindTooltip(text, { sticky: true });
+        m.on('click', () => map.getZoom() < 18 ? map.fitBounds(m.getBounds(), { maxZoom: 18, padding: [30, 30] }) : L.popup().setLatLng(m.getBounds().getCenter()).setContent(text).openOn(map));
+        return m;
+      });
+      return { layers, loose };
+    }
+  };
+}
+
 function download(name, content, type) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type: type || 'application/json' }));

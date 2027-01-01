@@ -10,7 +10,7 @@
   <div id="hits"></div>
   <h2>Show on the map</h2>
   <div id="modes" class="seg"></div>
-  <label class="use group"><input type="checkbox" id="group" checked>Group dots when zoomed out</label>
+  <label class="field">Draw as<select id="group"><option value="auto">City blocks zoomed out, dots zoomed in</option><option value="blocks">City blocks at every zoom</option><option value="groups">Grouped circles zoomed out</option><option value="dots">Dots only</option></select></label>
   <p class="note" id="groupnote" hidden></p>
   <div id="census">
     <label class="field">Color dots by<select id="by"></select></label>
@@ -41,7 +41,7 @@
 <script src="census.js"></script>
 <script>
 (async () => {
-  const [manifest, geo, ...years] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/census_1900.json', 'data/census_1910.json', 'data/census_1920.json', 'data/census_1930.json', 'data/census_1940.json'].map(u => fetch(u, { cache: 'no-cache' }).then(r => r.json())));
+  const [manifest, geo, traced, ...years] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/blocks.geojson', 'data/census_1900.json', 'data/census_1910.json', 'data/census_1920.json', 'data/census_1930.json', 'data/census_1940.json'].map(u => fetch(u, { cache: 'no-cache' }).then(r => r.json())));
   const map = L.map('map', { zoomSnap: .5, maxZoom: 21 });
   const bases = baseLayers(); bases['Grayscale streets'].addTo(map);
   const op = document.getElementById('op');
@@ -52,8 +52,12 @@
     atlasCensus.redraw(); draw(); count();
   });
   const group = document.getElementById('group');
-  const grouped = () => group.checked && map.getZoom() < GROUP_BELOW;
-  const atlasCensus = census(map, renderer, years, area, grouped);
+  const drawAs = () => {
+    const v = group.value, far = map.getZoom() < GROUP_BELOW;
+    return v === 'blocks' || (v === 'auto' && far) ? 'blocks' : v === 'groups' && far ? 'groups' : 'dots';
+  };
+  const blocks = blockIndex(map, traced);
+  const atlasCensus = census(map, renderer, years, area, drawAs, blocks);
   const points = geo.features.map(f => {
     const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), g = useGroup(p.use);
     const m = L.circleMarker(ll, { renderer, radius: 5, color: '#fff', weight: 1, fillColor: USE_GROUPS[g][1], fillOpacity: .95 })
@@ -75,19 +79,28 @@
   function draw() {
     dots.clearLayers();
     if (mode !== 'use') return;
-    const shown = points.filter(p => !off.has(p.g) && area.has(p.ll));
-    if (grouped()) groupDots(map, shown.map(p => ({ ll: p.ll, g: p.g, size: 1 })), describe, renderer).forEach(m => dots.addLayer(m));
-    else shown.forEach(p => dots.addLayer(p.m));
+    let shown = points.filter(p => !off.has(p.g) && area.has(p.ll));
+    const style = drawAs();
+    if (style === 'groups') return groupDots(map, shown.map(p => ({ ll: p.ll, g: p.g, size: 1 })), describe, renderer).forEach(m => dots.addLayer(m));
+    if (style === 'blocks') {
+      const { layers, loose } = blocks.draw(shown, describe, renderer);
+      layers.forEach(m => dots.addLayer(m));
+      shown = loose;
+    }
+    shown.forEach(p => dots.addLayer(p.m));
   }
-  // Redraw when grouping switches on or off, and on each zoom step while grouped.
-  let wasGrouped;
+  // Redraw when the drawing style changes, and on each zoom step while circles are grouped.
+  let was;
   function regroup() {
-    const now = grouped();
-    if (now || now !== wasGrouped) { atlasCensus.drawDots(); draw(); }
-    wasGrouped = now;
+    const now = drawAs();
+    if (now !== was || now === 'groups') { atlasCensus.drawDots(); draw(); }
+    was = now;
     const note = document.getElementById('groupnote');
-    note.hidden = !now;
-    note.textContent = 'Each circle pools one patch of the map. Slices show the mix, size shows ' + (mode === 'use' ? 'the number of addresses' : 'people') + '. Zoom in for single addresses.';
+    note.hidden = now === 'dots';
+    const what = mode === 'use' ? 'addresses' : 'households';
+    note.textContent = now === 'blocks'
+      ? 'Each block is split into bands sized by the share of ' + what + ' in each color (approximate on odd shapes). Hover for counts, since a block with few ' + what + ' can swing widely. Areas without a traced block still show dots.'
+      : 'Each circle pools one patch of the map. Slices show the mix, size shows ' + (mode === 'use' ? 'the number of addresses' : 'people') + '. Zoom in for single addresses.';
   }
   map.on('zoomend', regroup);
   group.onchange = regroup;
@@ -129,7 +142,7 @@
     document.getElementById('census').hidden = m === 'use';
     atlasCensus.setYear(m === 'use' ? null : +m);
     draw();
-    wasGrouped = undefined; regroup();
+    was = undefined; regroup();
   }
   modes.onclick = e => e.target.dataset.m && setMode(e.target.dataset.m);
   map.fitBounds(L.latLngBounds(points.map(p => p.ll)).pad(.05));

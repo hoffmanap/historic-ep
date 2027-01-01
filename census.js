@@ -1,7 +1,7 @@
 // Census view of the atlas: year switch, color-by, category filters and summary figures.
 // data/census_<year>.json: addresses [label, lat, lon, placement]; households
 // [address, people, size, race, birthplace, tenure, rent, value, wage, lodgers, occupation, residents, domestic workers], -1 = not recorded.
-function census(map, renderer, files, area, grouped) {
+function census(map, renderer, files, area, drawAs, blocks) {
   const RAMP = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#0d366b'];
   const HUES = ['#2a78d6', '#eda100', '#1baf7a', '#4a3aa7'];
   const OCC_HUES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#6a4ce2', '#5f594f'];
@@ -115,18 +115,18 @@ function census(map, renderer, files, area, grouped) {
   function drawDots() {
     layer.clearLayers();
     if (!year) return;
-    const filters = active(year);
-    if (grouped()) {
-      const items = data[year].at.map(a => {
-        const rows = a.rows.filter(r => passes(r, filters));
-        return { ll: a.ll, rows, size: people(rows) };
-      }).filter(it => it.size && area.has(it.ll));
-      groupDots(map, items, describe, renderer).forEach(m => layer.addLayer(m));
-      return;
-    }
-    for (const a of data[year].at) {
+    const filters = active(year), style = drawAs();
+    let shown = data[year].at.map(a => {
       const rows = a.rows.filter(r => passes(r, filters));
-      if (!rows.length || !area.has(a.ll)) continue;
+      return { a, ll: a.ll, rows, size: people(rows) };
+    }).filter(it => it.rows.length && area.has(it.ll));
+    if (style === 'groups') return groupDots(map, shown.filter(it => it.size), describe, renderer).forEach(m => layer.addLayer(m));
+    if (style === 'blocks') {
+      const { layers, loose } = blocks.draw(shown, describe, renderer);
+      layers.forEach(m => layer.addLayer(m));
+      shown = loose;
+    }
+    for (const { a, rows } of shown) {
       a.m = L.circleMarker(a.ll, { renderer, radius: Math.min(12, 2.5 + Math.sqrt(people(rows))), color: '#fff', weight: 1,
         fillColor: lead(rows, by, year), fillOpacity: .9 }).bindPopup(() => popup(a, year));
       layer.addLayer(a.m);
