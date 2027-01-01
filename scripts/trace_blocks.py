@@ -125,6 +125,7 @@ for c in contours:
 # Blocks marked by eye where tracing came out distorted (lon/lat rings). They replace any traced shape on the same ground.
 to_grid = lambda ring: np.int32(np.stack(px(np.array([merc(b, a) for a, b in ring])), 1))
 drawn = json.load(open('scripts/drawn_blocks.json'))
+drawn = [r if r[0] == r[-1] else r + r[:1] for r in drawn]   # the page and the area both expect closed rings
 mine = np.zeros((H, W), np.uint8)
 for ring in drawn:
     cv2.fillPoly(mine, [to_grid(ring)], 255)
