@@ -264,7 +264,7 @@ function blockIndex(map, geo) {
     if (!found.has(key)) {
       const near = blocks.filter(b => b.bounds.contains(p));
       let hit = near.find(b => inRing(b.ring, p));
-      if (!hit) hit = near.map(b => [gap(p, b.ring), b]).filter(x => x[0] < 12).sort((x, y) => x[0] - y[0]).map(x => x[1])[0];
+      if (!hit) hit = near.map(b => [gap(p, b.ring), b]).filter(x => x[0] < 18).sort((x, y) => x[0] - y[0]).map(x => x[1])[0];
       found.set(key, hit || null);
     }
     return found.get(key);
