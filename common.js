@@ -33,6 +33,14 @@ L.Map.addInitHook(function () {
   p.style.pointerEvents = 'none';
 });
 
+// Each sheet's own ground (scripts/clip_sheets.py), in percent of its image. Extra rings are joined back to the
+// first point so that holes and separate pieces work in one even-odd polygon.
+function clipPath(rings) {
+  const pts = [];
+  rings.forEach((r, i) => { pts.push(...r, r[0]); if (i) pts.push(rings[0][0]); });
+  return pts.length ? 'polygon(evenodd, ' + pts.map(p => p[0] + '% ' + p[1] + '%').join(', ') + ')' : 'inset(50%)';
+}
+
 // Sheets: small thumbnails when zoomed out, full images only for what is on screen.
 function sheetLayer(map, manifest, getOpacity) {
   const pane = map.createPane('sheets');
@@ -56,6 +64,7 @@ function sheetLayer(map, manifest, getOpacity) {
       if (cur) { group.removeLayer(cur.layer); live.delete(s.sheet); }
       if (want) {
         const layer = L.imageOverlay.rotated(want, ...corners(s), { pane: 'sheets', opacity: getOpacity() });
+        if (s.clip) layer.on('add', () => { layer._rawImage.style.clipPath = clipPath(s.clip); });
         group.addLayer(layer);
         live.set(s.sheet, { url: want, layer });
       }
