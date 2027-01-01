@@ -91,6 +91,8 @@ for s, tl, tr, bl, lo, hi in sorted(sheets, key=lambda s: (s[0]['sheet'] in trac
         continue
     view = blocks[by:ey, bx:ex]
     free = covered[by:ey, bx:ex] == 0
+    if s['sheet'].startswith('1954-') and hand:   # outlines marked by eye: a neighbour's blank margin must not erase them
+        free = free | (view == 0)
     view[(ink > 0) & free] = 255
     # A sheet owns its streets too (they are often transparent), or a neighbour's offset blocks spill into them.
     own = cv2.morphologyEx(there.astype(np.uint8) * 255, cv2.MORPH_CLOSE, disk(36.0))
