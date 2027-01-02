@@ -85,18 +85,84 @@ function census(map, renderer, files, area, drawAs, blocks) {
     return top.length > 1 && top[0][1] === top[1][1] ? GRAY : color(v, top[0][0], y);
   }
 
-  function popup(a, y) {
-    const rows = a.rows.filter(r => passes(r, active(y)));
-    const lines = VARS.filter(v => v.years.includes(y)).map(v => {
-      const n = v.multi ? byCommunity(rows) : new Map();
-      if (!v.multi) rows.forEach(r => r[v.col] >= 0 && n.set(r[v.col], (n.get(r[v.col]) || 0) + 1));
-      if (!n.size) return '';
-      const text = [...n].sort((p, q) => p[0] - q[0]).map(([i, k]) => label(v, y, i) + (rows.length > 1 || v.multi ? ' (' + k + ')' : '')).join('<br>');
-      return '<tr><th>' + v.name + '</th><td>' + text + '</td></tr>';
-    }).join('');
-    return '<b>' + esc(a.label) + '</b><br>' + y + ' census: ' + num(rows.length) + (rows.length === 1 ? ' household, ' : ' households, ') +
-      num(people(rows)) + ' people' + (rows.length < a.rows.length ? ' (filtered from ' + a.rows.length + ')' : '') +
-      '<table class="pop">' + lines + '</table><small>' + PLACE[a.place] + '</small>';
+  // The popup card: one year at a time, drawn rather than listed.
+  const SHORT = y => y < 1930 ? ['White (incl. Mexican)', 'Black', 'Other'] : ['Mexican-born', 'Mexican American', 'Anglo', 'African American', 'Chinese', 'Other immigrant', 'Other U.S.-born'];
+  const JOBS = ['Professional / manager', 'Clerk / sales', 'Skilled trade', 'Factory / transport', 'Domestic / service', 'Laborer', null];
+  const RENTS = ['under $10', '$10–19', '$20–29', '$30–49', '$50+'];
+  const WORTH = ['under $2,000', '$2,000–3,499', '$3,500–4,999', '$5,000–7,499', '$7,500+'];
+  let cardYear = 1930;
+  const headColor = r => r[3] < 0 ? GRAY : color(VARS[0], r[3], cardYear);
+  const plural = (n, word) => num(n) + ' ' + word + (n === 1 ? '' : 's');
+  const everyone = rows => rows.reduce((s, r) => s + r[1], 0);
+
+  function inside(a, y) {
+    cardYear = y;
+    const rows = a.rows, n = everyone(rows);
+    const mix = new Map();
+    rows.forEach(r => { for (let i = 0; i < r[11].length; i += 2) mix.set(r[11][i], (mix.get(r[11][i]) || 0) + r[11][i + 1]); });
+    const list = [...mix].sort((p, q) => q[1] - p[1]).map(([i, k]) => [color(VARS[0], i, y), SHORT(y)[i], k]);
+    // Only what is there: a fact with nobody behind it is left out.
+    const chips = [];
+    const count = (col, value) => rows.filter(r => r[col] === value).length;
+    const of = k => rows.length > 1 ? ' <b>' + k + '/' + rows.length + '</b>' : '';
+    const chip = (k, text) => k && chips.push('<span>' + text + of(k) + '</span>');
+    chip(count(5, 1), 'Rent'); chip(count(5, 0), 'Own');
+    chip(count(9, 1), 'Lodgers'); chip(count(12, 1), 'Live-in help'); chip(count(13, 1), '3 generations'); chip(count(14, 1), 'Extended family');
+    const money = (id, col, words) => {
+      const x = rows.map(r => r[col]).filter(i => i >= 0).sort((p, q) => p - q);
+      if (!x.length) return '';
+      const i = x[Math.floor(x.length / 2)], v = VARS.find(q => q.id === id);
+      return '<div class="fig"><small>' + (x.length > 1 ? 'Typical ' : '') + (id === 'rent' ? (x.length > 1 ? 'rent a month' : 'Rent a month') : (x.length > 1 ? 'home value' : 'Home value')) + '</small><b>' + words[i] + '</b><small>' + today(v, y, i).replace(' in 2025 dollars', ' today') + '</small></div>';
+    };
+    const home = r => [
+      r[3] >= 0 ? SHORT(y)[r[3]] : '',
+      r[5] === 1 ? 'rents' + (r[6] >= 0 ? ' ' + RENTS[r[6]] : '') : r[5] === 0 ? 'owns' : '',
+      r[10] >= 0 && JOBS[r[10]] ? JOBS[r[10]].toLowerCase() : '',
+      r[9] === 1 ? 'takes lodgers' : ''
+    ].filter(Boolean).join(' · ');
+    const homes = [...rows].sort((p, q) => q[1] - p[1]).map(r => '<li><i style="background:' + headColor(r) + '">' + r[1] + '</i>' + (home(r) || 'No detail recorded') + '</li>').join('');
+    return '<div class="heads"><div><b>' + num(n) + '</b><small>' + (n === 1 ? 'person' : 'people') + '</small></div><div><b>' + num(rows.length) + '</b><small>' + (rows.length === 1 ? 'household' : 'households') + '</small></div>' +
+      (rows.length > 1 ? '<div><b>' + (n / rows.length).toFixed(1) + '</b><small>per household</small></div>' : '') + '</div>' +
+      compBar(list) +
+      (chips.length ? '<div class="facts">' + chips.join('') + '</div>' : '') +
+      '<div class="figs">' + money('rent', 6, RENTS) + money('value', 7, WORTH) + '</div>' +
+      '<details><summary>' + (rows.length === 1 ? 'The household' : 'Each household') + '</summary><ul class="homes">' + homes + '</ul></details>';
+  }
+
+  // opts: { year, use, note }. Returns an element; the year buttons redraw it in place.
+  function card(labelText, opts = {}) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    const found = YEARS.map(y => data[y].byLabel.get(labelText));
+    const most = Math.max(1, ...found.map(a => a ? everyone(a.rows) : 0));
+    let at = YEARS.indexOf(opts.year);
+    if (at < 0 || !found[at]) at = [3, 4, 2, 1, 0].find(i => found[i]) ?? -1;
+    const draw = () => {
+      const g = opts.use ? USE_GROUPS[useGroup(opts.use)] : null;
+      el.innerHTML = '<h3>' + esc(labelText || 'No address recorded') + '</h3>' +
+        (g ? '<span class="tag"><i style="background:' + g[1] + '"></i>' + esc(opts.use) + '</span>' : '') +
+        (at < 0 ? '<p class="note">No census household matches this address, 1900–1940.</p>' :
+          '<div class="years">' + YEARS.map((y, i) => {
+            const a = found[i], n = a ? everyone(a.rows) : 0;
+            return '<button type="button" data-i="' + i + '"' + (a ? '' : ' disabled') + (i === at ? ' class="on"' : '') + '><em>' + (a ? n : '–') + '</em><u><s style="height:' + (a ? Math.max(2, 30 * n / most) : 0) + 'px"></s></u>' + y + '</button>';
+          }).join('') + '</div>' + inside(found[at], YEARS[at])) +
+        (opts.note ? '<p class="foot">' + opts.note + '</p>' : '') +
+        (at >= 0 && found[at].place ? '<p class="foot">' + PLACE[found[at].place] + '</p>' : '');
+    };
+    el.onclick = e => {
+      e.stopPropagation();   // a redraw detaches the button, which the map would read as a click on itself
+      const b = e.target.closest('button[data-i]');
+      if (b) { at = +b.dataset.i; draw(); }
+    };
+    // Opening the household list makes the card taller; slide the map so its top stays on screen.
+    el.addEventListener('toggle', () => {
+      const pop = el.closest('.leaflet-popup');
+      if (!pop) return;
+      const over = pop.getBoundingClientRect().top - map.getContainer().getBoundingClientRect().top - 8;
+      if (over < 0) map.panBy([0, over]);
+    }, true);
+    draw();
+    return el;
   }
 
   // One grouped circle: the households of its addresses, split by the current color-by.
@@ -104,11 +170,10 @@ function census(map, renderer, files, area, drawAs, blocks) {
     const rows = items.flatMap(it => it.rows), n = by.multi ? byCommunity(rows) : new Map();
     if (!by.multi) rows.forEach(r => n.set(r[by.col], (n.get(r[by.col]) || 0) + 1));
     const list = [...n].sort((a, b) => a[0] - b[0]), total = list.reduce((s, x) => s + x[1], 0);
-    const lines = [...list].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([i, k]) =>
-      '<span class="key" style="background:' + color(by, i, year) + '"></span>' + (i < 0 ? naName(by) : cats(by, year)[i]) + ' ' + share(k, total));
+    const named = [...list].sort((a, b) => b[1] - a[1]).map(([i, k]) => [color(by, i, year), i < 0 ? naName(by) : cats(by, year)[i], k]);
     return {
       parts: list.map(([i, k]) => [color(by, i, year), k]),
-      text: '<b>' + num(rows.length) + (rows.length === 1 ? ' household, ' : ' households, ') + num(people(rows)) + ' people</b><br>' + lines.join('<br>')
+      text: '<div class="card tip"><div class="heads"><div><b>' + num(people(rows)) + '</b><small>people</small></div><div><b>' + num(rows.length) + '</b><small>' + (rows.length === 1 ? 'household' : 'households') + '</small></div></div>' + compBar(named) + '</div>'
     };
   }
 
@@ -128,7 +193,7 @@ function census(map, renderer, files, area, drawAs, blocks) {
     }
     for (const { a, rows } of shown) {
       a.m = L.circleMarker(a.ll, { renderer, radius: Math.min(12, 2.5 + Math.sqrt(people(rows))), color: '#fff', weight: 1,
-        fillColor: lead(rows, by, year), fillOpacity: .9 }).bindPopup(() => popup(a, year));
+        fillColor: lead(rows, by, year), fillOpacity: .9 }).bindPopup(() => card(a.label, { year }));
       layer.addLayer(a.m);
     }
   }
@@ -251,18 +316,12 @@ function census(map, renderer, files, area, drawAs, blocks) {
       else document.getElementById('coverage').textContent = '';
       redraw();
     },
-    // Census lines for a building-use popup.
-    summary(label) {
-      return YEARS.map(y => {
-        const a = data[y].byLabel.get(label);
-        return '<br><small>' + y + ': ' + (a ? a.rows.length + ' households, ' + people(a.rows) + ' people' : 'no match') + '</small>';
-      }).join('');
-    },
+    card,
     search(text, limit) {
       const y = year || 1930;
       return data[y].at.filter(a => a.label.toLowerCase().includes(text)).slice(0, Math.max(0, limit)).map(a => ({
         address: a.label, ll: a.ll, note: y + ' census',
-        m: { openPopup: () => L.popup().setLatLng(a.ll).setContent(popup(a, y)).openOn(map) },
+        m: { openPopup: () => L.popup().setLatLng(a.ll).setContent(card(a.label, { year: y })).openOn(map) },
         show: () => { if (!year) document.querySelector('#modes [data-m="' + y + '"]').click(); }
       }));
     }

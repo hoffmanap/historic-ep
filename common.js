@@ -225,6 +225,16 @@ function groupDots(map, items, describe, renderer) {
 }
 const share = (n, total) => { const p = 100 * n / total; return (p > 0 && p < 1 ? '<1' : Math.round(p)) + '%'; };
 
+// list: [[color, name, count]], largest first. One stacked bar with the leading names under it.
+function compBar(list) {
+  const total = list.reduce((s, x) => s + x[2], 0);
+  if (!total) return '';
+  const rest = list.slice(4).reduce((s, x) => s + x[2], 0);
+  return '<div class="bar">' + list.map(x => '<s style="flex:' + x[2] + ';background:' + x[0] + '" title="' + x[1] + ' ' + x[2] + '"></s>').join('') + '</div>' +
+    '<div class="keys">' + list.slice(0, 4).map(x => '<span><i style="background:' + x[0] + '"></i>' + x[1] + ' <b>' + share(x[2], total) + '</b></span>').join('') +
+    (rest ? '<span>Others <b>' + share(rest, total) + '</b></span>' : '') + '</div>';
+}
+
 // City blocks traced from the sheets, filled with bands whose widths follow the shares.
 const SplitPolygon = L.Polygon.extend({
   _updatePath() {

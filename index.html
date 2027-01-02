@@ -61,7 +61,7 @@
   const points = geo.features.map(f => {
     const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), g = useGroup(p.use);
     const m = L.circleMarker(ll, { renderer, radius: 5, color: '#fff', weight: 1, fillColor: USE_GROUPS[g][1], fillOpacity: .95 })
-      .bindPopup(() => '<b>' + esc(p.address || 'No address recorded') + '</b><br>' + esc(p.use || 'Use not recorded') + atlasCensus.summary(p.address) + (p.estimated ? '<br><small>Location estimated between two anchored addresses.</small>' : '') + (p.inferred ? '<br><small>House number inferred from the street sequence; it is not printed on the map.</small>' : ''));
+      .bindPopup(() => atlasCensus.card(p.address, { use: p.use || 'Use not recorded', note: p.estimated ? 'Location estimated between two anchored addresses.' : p.inferred ? 'House number inferred from the street; not printed on the map.' : '' }), { maxWidth: 300 });
     return { ...p, ll, g, m };
   });
   const dots = L.layerGroup().addTo(map);
@@ -72,8 +72,8 @@
     const list = n.map((k, i) => [i, k]).filter(x => x[1]);
     return {
       parts: list.map(([i, k]) => [USE_GROUPS[i][1], k]),
-      text: '<b>' + items.length + (items.length === 1 ? ' address' : ' addresses') + '</b><br>' + [...list].sort((a, b) => b[1] - a[1]).slice(0, 4)
-        .map(([i, k]) => '<span class="key" style="background:' + USE_GROUPS[i][1] + '"></span>' + esc(USE_GROUPS[i][0]) + ' ' + share(k, items.length)).join('<br>')
+      text: '<div class="card tip"><div class="heads"><div><b>' + items.length + '</b><small>' + (items.length === 1 ? 'address' : 'addresses') + '</small></div></div>' +
+        compBar([...list].sort((a, b) => b[1] - a[1]).map(([i, k]) => [USE_GROUPS[i][1], esc(USE_GROUPS[i][0]), k])) + '</div>'
     };
   }
   function draw() {
