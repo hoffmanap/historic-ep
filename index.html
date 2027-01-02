@@ -65,6 +65,7 @@
     return { ...p, ll, g, m };
   });
   blocks.addresses(points.map(p => p.ll));
+  atlasCensus.addresses(points);
   const dots = L.layerGroup().addTo(map);
   L.control.layers(bases, { 'Sanborn sheets': sheets.group, 'Address points': dots, 'Census dots': atlasCensus.layer }).addTo(map);
   function describe(items) {
@@ -100,7 +101,7 @@
     note.hidden = now === 'dots';
     const what = mode === 'use' ? 'addresses' : 'households';
     note.textContent = now === 'blocks'
-      ? 'Each block is split into bands sized by the share of ' + what + ' in each color (approximate on odd shapes). Hover for counts, since a block with few ' + what + ' can swing widely. Gray blocks have houses on the map but no census record for that year. Areas without a traced block still show dots.'
+      ? 'Each block is split into bands sized by the share of ' + what + ' in each color (approximate on odd shapes). Hover for counts, since a block with few ' + what + ' can swing widely. Gray blocks have houses on the map but no census record for that year. Zoomed in, a small white dot is a house with no census record that year. Areas without a traced block still show dots.'
       : 'Each circle pools one patch of the map. Slices show the mix, size shows ' + (mode === 'use' ? 'the number of addresses' : 'people') + '. Zoom in for single addresses.';
   }
   map.on('zoomend', regroup);

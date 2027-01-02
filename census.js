@@ -197,6 +197,25 @@ function census(map, renderer, files, area, drawAs, blocks) {
         fillColor: lead(rows, by, year), fillOpacity: .9 }).bindPopup(() => card(a.label, { year }));
       layer.addLayer(a.m);
     }
+    if (style !== 'blocks') drawUnmatched();
+  }
+
+  // Houses on the Sanborn with no census household for this year: small hollow gray dots, so they do not look skipped.
+  let mapped = [];
+  const cell = ll => [Math.round(ll.lat / .0002), Math.round(ll.lng / .0002)];
+  function drawUnmatched() {
+    const near = new Set();
+    data[year].at.forEach(a => {
+      if (!a.rows.length) return;
+      const [i, j] = cell(a.ll);
+      near.add(i + ',' + j);
+    });
+    mapped.forEach(p => {
+      const found = data[year].byLabel.get(p.address), [i, j] = cell(p.ll);
+      if ((found && found.rows.length) || near.has(i + ',' + j) || !area.has(p.ll)) return;
+      const text = '<b>' + p.address.replace(/[&<>]/g, '') + '</b><br>No ' + year + ' census household matched';
+      layer.addLayer(L.circleMarker(p.ll, { renderer, radius: 3.5, color: '#6f6a63', weight: 1.2, fillColor: '#fff', fillOpacity: .85 }).bindPopup(text));
+    });
   }
 
   // Households at addresses inside the focus area, or the map view if none is drawn.
@@ -308,6 +327,7 @@ function census(map, renderer, files, area, drawAs, blocks) {
   map.on('moveend', panel);
 
   return {
+    addresses(list) { mapped = list; },
     layer, redraw, drawDots,
     setYear(y) {
       // 1900–1920 code race differently, so a race filter does not carry into or out of it.

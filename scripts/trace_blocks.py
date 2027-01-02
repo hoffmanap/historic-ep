@@ -110,7 +110,7 @@ for c in contours:
     x, y, w, h = cv2.boundingRect(c)
     near = grid[(grid[:, 0] >= x - 10) & (grid[:, 0] <= x + w + 10) & (grid[:, 1] >= y - 10) & (grid[:, 1] <= y + h + 10)]
     n = sum(cv2.pointPolygonTest(c, (float(a), float(b)), True) > -8 for a, b in near)
-    if n < 2:
+    if n < 1:
         continue
     one = np.zeros((h + 60, w + 60), np.uint8)       # close narrow notches, one block at a time so none merge
     cv2.drawContours(one, [c - (x - 30, y - 30)], -1, 255, -1)
