@@ -4,8 +4,8 @@ const USE_GROUPS = [
   ['Tenements & apartments', '#c0392b', /^(tenements|apartments)$/i],
   ['Lodging & hotels', '#8e44ad', /^(lodging|loding|hotel)$/i],
   ['Retail & services', '#e08a00', /store(?!house)|restaurant|saloon|laundry|clean|secondhand|cobbler|cigar|candy|plumbing|paint|printing|lithograph|office|wholesale/i],
-  ['Trades, transport & storage', '#6b5b45', /livery|carriage|wagon|buggy|blacksmith|carpenter|workshop|garage|storage|warehouse|ware room|transfer|factory/i],
-  ['Civic & culture', '#1f8a70', /orpheum|church|park|library|ymca|school|consulate/i],
+  ['Trades, transport & storage', '#6b5b45', /auto|filling|manufactur|bakery|bottling|stable|wood yard|livery|carriage|wagon|buggy|blacksmith|carpenter|workshop|garage|storage|warehouse|ware room|transfer|factory/i],
+  ['Civic & culture', '#1f8a70', /orpheum|church|park|library|ymca|school|consulate|hospital|sanatorium|hall|theater|fire|children/i],
   ['Other / blank', '#8a8a8a', /.*/]
 ];
 // Mixed uses such as "Store (Lodging 2nd Floor)" are grouped by their ground-floor use.
@@ -333,3 +333,42 @@ function download(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Outlines of places that were later cleared or ceded, each with its census figures and Sanborn buildings.
+function changeAreas(map, data, census, points) {
+  const box = document.getElementById('areas'), out = document.getElementById('area');
+  const inRing = (ll, ring) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [x1, y1] = ring[i], [x2, y2] = ring[j];
+      if ((y1 > ll.lat) !== (y2 > ll.lat) && ll.lng < (x2 - x1) * (ll.lat - y1) / (y2 - y1) + x1) inside = !inside;
+    }
+    return inside;
+  };
+  let open = null;
+  const items = data.features.map(f => {
+    const p = f.properties, ring = f.geometry.coordinates[0];
+    const shape = L.polygon(ring.map(c => [c[1], c[0]]), { color: p.color, weight: 2, dashArray: '6 4', fill: false, interactive: false }).addTo(map);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.innerHTML = '<i style="background:' + p.color + '"></i>' + p.name;
+    b.onclick = () => show(item);
+    box.appendChild(b);
+    const item = { p, ring, shape, b };
+    return item;
+  });
+  function show(item) {
+    if (open) { open.b.classList.remove('on'); open.shape.setStyle({ fill: false }); }
+    open = open === item ? null : item;
+    if (!open) { out.innerHTML = ''; return; }
+    const { p, ring, shape, b } = open, has = ll => inRing(ll, ring);
+    b.classList.add('on');
+    shape.setStyle({ fill: true, fillColor: p.color, fillOpacity: .08 });
+    const n = USE_GROUPS.map(() => 0);
+    points.filter(q => has(q.ll)).forEach(q => n[q.g]++);
+    out.innerHTML = '<p class="note">' + p.note + '</p>' + census.change(has) +
+      '<p class="note">Buildings read from the Sanborn: ' + n.map((k, i) => k ? USE_GROUPS[i][0] + ' ' + k : '').filter(Boolean).join(', ') + '.</p>' +
+      '<p class="note">Counts only households matched to a location, so they are a floor, and years differ in how many matched. Community shares count every resident. The outline is approximate.</p>';
+    map.fitBounds(shape.getBounds(), { padding: [20, 20] });
+  }
+}

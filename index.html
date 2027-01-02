@@ -8,6 +8,9 @@
   <h2>Find an address</h2>
   <input id="q" type="search" placeholder="e.g. Franklin or 218 W">
   <div id="hits"></div>
+  <h2>Places that changed</h2>
+  <div id="areas"></div>
+  <div id="area"></div>
   <h2>Show on the map</h2>
   <div id="modes" class="seg"></div>
   <label class="field">Draw as<select id="group"><option value="auto">City blocks zoomed out, dots zoomed in</option><option value="blocks">City blocks at every zoom</option><option value="groups">Grouped circles zoomed out</option><option value="dots">Dots only</option></select></label>
@@ -41,7 +44,8 @@
 <script src="census.js"></script>
 <script>
 (async () => {
-  const [manifest, geo, traced, ...years] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/blocks.geojson', 'data/census_1900.json', 'data/census_1910.json', 'data/census_1920.json', 'data/census_1930.json', 'data/census_1940.json'].map(u => fetch(u, { cache: 'no-cache' }).then(r => r.json())));
+  const [manifest, geo, traced, ...rest] = await Promise.all(['data/manifest.json', 'data/addresses.geojson', 'data/blocks.geojson', 'data/census_1900.json', 'data/census_1910.json', 'data/census_1920.json', 'data/census_1930.json', 'data/census_1940.json', 'data/change_areas.geojson'].map(u => fetch(u, { cache: 'no-cache' }).then(r => r.json())));
+  const changes = rest.pop(), years = rest;
   const map = L.map('map', { zoomSnap: .5, maxZoom: 21 });
   const bases = baseLayers(); bases['Grayscale streets'].addTo(map);
   const op = document.getElementById('op');
@@ -61,11 +65,12 @@
   const points = geo.features.map(f => {
     const p = f.properties, ll = L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), g = useGroup(p.use);
     const m = L.circleMarker(ll, { renderer, radius: 5, color: '#fff', weight: 1, fillColor: USE_GROUPS[g][1], fillOpacity: .95 })
-      .bindPopup(() => atlasCensus.card(p.address, { use: p.use || 'Use not recorded', note: p.estimated ? 'Location estimated between two anchored addresses.' : p.inferred ? 'House number inferred from the street; not printed on the map.' : '' }), { maxWidth: 300 });
+      .bindPopup(() => atlasCensus.card(p.address, { use: p.use || 'Use not recorded', note: p.no_number ? 'No street number printed on the map.' : p.estimated ? 'Location estimated between two anchored addresses.' : p.inferred ? 'House number inferred from the street; not printed on the map.' : '' }), { maxWidth: 300 });
     return { ...p, ll, g, m };
   });
   blocks.addresses(points.map(p => p.ll));
   atlasCensus.addresses(points);
+  changeAreas(map, changes, atlasCensus, points);
   const dots = L.layerGroup().addTo(map);
   L.control.layers(bases, { 'Sanborn sheets': sheets.group, 'Address points': dots, 'Census dots': atlasCensus.layer }).addTo(map);
   function describe(items) {

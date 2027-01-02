@@ -86,3 +86,8 @@ table.cmp th:first-child{text-align:left;font-weight:400;color:var(--soft)}
 .drawing,.drawing .leaflet-interactive{cursor:crosshair!important;touch-action:none}
 .group{margin-top:8px;font-size:13px}
 .key{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+
+#areas button{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 4px;padding:6px 8px;border:1px solid #d8d3c8;border-radius:6px;background:#fff;color:inherit;font:inherit;text-align:left;cursor:pointer}
+#areas button.on{border-color:#333;font-weight:600}
+#areas i{flex:none;width:10px;height:10px;border-radius:2px}
+#area{overflow-x:auto}

@@ -299,6 +299,29 @@ function census(map, renderer, files, area, drawAs, blocks) {
       Math.round(100 * d.mapped / d.total.households) + '%) are on this map. The rest have no usable address, match no location or fall off the sheets.';
   }
 
+  // Every matched household inside a fixed outline, year by year. Map filters do not apply.
+  function change(has) {
+    const pct = (k, n) => n ? Math.round(100 * k / n) + '%' : '–';
+    const cols = YEARS.map(y => {
+      const rows = data[y].at.filter(a => has(a.ll)).flatMap(a => a.rows);
+      const ppl = everyone(rows), mix = new Map();
+      rows.forEach(r => { for (let i = 0; i < r[11].length; i += 2) mix.set(r[11][i], (mix.get(r[11][i]) || 0) + r[11][i + 1]); });
+      const all = [...mix.values()].reduce((s, x) => s + x, 0);
+      const share = (col, test) => { const known = rows.filter(r => r[col] >= 0); return pct(known.filter(r => test(r[col])).length, known.length); };
+      const who = i => y < 1930 ? '–' : pct(mix.get(i) || 0, all);
+      const late = y >= 1930;
+      return [num(rows.length), num(ppl), rows.length ? (ppl / rows.length).toFixed(1) : '–',
+        who(0), who(1), who(2), who(3), who(4),
+        late ? '–' : pct(mix.get(0) || 0, all), late ? '–' : pct(mix.get(1) || 0, all),
+        late ? share(5, x => x === 1) : '–', late ? share(9, x => x === 1) : '–', late ? share(13, x => x === 1) : '–',
+        share(15, x => x > 0)];
+    });
+    const names = ['Households', 'People', 'Per household', 'Mexican-born', 'Mexican American', 'Anglo', 'African American', 'Chinese',
+      'White (incl. Mexican)', 'Black', 'Renting', 'With lodgers', '3 generations', 'Sharing a building'];
+    return '<table class="cmp"><tr><th></th>' + YEARS.map(y => '<th>' + y + '</th>').join('') + '</tr>' +
+      names.map((k, i) => '<tr><th>' + k + '</th>' + cols.map(c => '<td>' + c[i] + '</td>').join('') + '</tr>').join('') + '</table>';
+  }
+
   const select = document.getElementById('by');
   function options() {
     select.innerHTML = VARS.map(v => '<option value="' + v.id + '"' + (v.years.includes(year) ? '' : ' disabled') + '>' + v.name +
@@ -328,6 +351,7 @@ function census(map, renderer, files, area, drawAs, blocks) {
 
   return {
     addresses(list) { mapped = list; },
+    change,
     layer, redraw, drawDots,
     setYear(y) {
       // 1900–1920 code race differently, so a race filter does not carry into or out of it.
