@@ -2,8 +2,8 @@
 const USE_GROUPS = [
   ['Dwelling', '#2f6db5', /^dwelling$/i],
   ['Tenements & apartments', '#c0392b', /^(tenements|apartments)\b/i],
-  ['Lodging & hotels', '#8e44ad', /^(lodging|loding|hotel)$/i],
-  ['Retail & services', '#e08a00', /store(?!house)|restaurant|saloon|laundry|clean|secondhand|cobbler|cigar|candy|drug|pressing|tailor|grocery|market|sales|paint|printing|lithograph|office|wholesale/i],
+  ['Lodging & hotels', '#8e44ad', /lodging|loding|hotel|rooming|furnished rooms/i],
+  ['Retail & services', '#e08a00', /store(?!house)|restaurant|saloon|laundry|clean|secondhand|cobbler|cigar|candy|drug|photo|neon|sign painting|undertaker|pressing|tailor|grocery|market|sales|paint|printing|lithograph|office|wholesale/i],
   ['Trades, transport & storage', '#6b5b45', /auto|filling|manufactur|depot|dairy|shop\b|shelling|shipping|produce|fruit|meats|hatchery|plumbing|bakery|bottling|stable|wood yard|livery|carriage|wagon|buggy|blacksmith|carpenter|workshop|garage|storage|warehouse|ware room|transfer|factory/i],
   ['Civic & culture', '#1f8a70', /orpheum|church|park|library|ymca|school|consulate|hospital|clinic|welfare|baptist|methodist|chapel|settlement|sanatorium|hall|theater|fire|children/i],
   ['Other / blank', '#8a8a8a', /.*/]
