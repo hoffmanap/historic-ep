@@ -189,6 +189,7 @@ function census(map, renderer, files, area, drawAs, blocks) {
     if (style === 'blocks') {
       const { layers, loose } = blocks.draw(shown, describe, renderer);
       layers.forEach(m => layer.addLayer(m));
+      blocks.empty(data[year].at.filter(a => a.rows.length).map(a => a.ll), area.has, year, renderer).forEach(m => layer.addLayer(m));
       shown = loose;
     }
     for (const { a, rows } of shown) {

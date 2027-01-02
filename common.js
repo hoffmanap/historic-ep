@@ -288,7 +288,23 @@ function blockIndex(map, geo) {
     }
     return found.get(key);
   }
+  let mapped = [];
   return {
+    // Every address point on the map, so a block with houses but no census record can still be shown.
+    addresses(lls) { mapped = lls; },
+    // Gray shapes for blocks that have addresses but none of `recorded`, the places the census year reaches.
+    empty(recorded, inside, year, renderer) {
+      const has = new Set(recorded.map(blockOf)), rest = new Map();
+      mapped.forEach(ll => {
+        const b = blockOf(ll);
+        if (b && !has.has(b) && inside(ll)) rest.set(b, (rest.get(b) || 0) + 1);
+      });
+      return [...rest].map(([b, n]) => {
+        const text = '<b>No ' + year + ' census households matched</b><br>' + n + (n === 1 ? ' address' : ' addresses') + ' on the Sanborn map';
+        return L.polygon(b.ring, { renderer, color: '#6f6a63', weight: 1, dashArray: '3 3', fillColor: '#a8a29a', fillOpacity: .55 })
+          .bindTooltip(text, { sticky: true }).bindPopup(text);
+      });
+    },
     // One filled shape per block that has items; `loose` are the items outside every traced block.
     draw(items, describe, renderer) {
       const inside = new Map(), loose = [];
